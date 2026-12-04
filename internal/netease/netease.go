@@ -238,10 +238,14 @@ func post(path string, form url.Values, out any) error {
 }
 
 func do(req *http.Request, out any) error {
+	return doWithClient(httpClient, req, out)
+}
+
+func doWithClient(client *http.Client, req *http.Request, out any) error {
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Referer", apiBase+"/")
 	start := time.Now()
-	res, err := httpClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		diagReply(req.Method, req.URL.Path, start, nil, nil, err)
 		return err
@@ -258,10 +262,12 @@ func do(req *http.Request, out any) error {
 		return fmt.Errorf("netease: %s: %w", req.URL.Path, err)
 	}
 	diagReply(req.Method, req.URL.Path, start, res, &status, nil)
-	for _, c := range res.Cookies() {
-		if c.Name == "MUSIC_U" {
-			diagf("session now %s", diagSession())
-			break
+	if client == httpClient {
+		for _, c := range res.Cookies() {
+			if c.Name == "MUSIC_U" {
+				diagf("session now %s", diagSession())
+				break
+			}
 		}
 	}
 	if status.Code != 200 {

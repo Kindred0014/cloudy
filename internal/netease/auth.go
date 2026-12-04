@@ -103,30 +103,14 @@ func init() {
 	httpClient.Jar, _ = cookiejar.New(nil)
 }
 
-// RestoreSession puts the session from the keychain in the cookie jar, and
-// reports whether there was one.
-func RestoreSession() bool {
-	b, err := readSession()
-	if err != nil || len(b) == 0 {
-		diagf("restore session: none (%v)", err)
-		return false
-	}
-	var cookies []*http.Cookie
-	for _, part := range strings.Split(string(b), ";") {
-		name, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if ok {
-			cookies = append(cookies, &http.Cookie{Name: name, Value: value, Path: "/"})
-		}
-	}
-	httpClient.Jar.SetCookies(siteURL, cookies)
-	diagf("restore session: kept %s, jar %s", diagCookies(cookies), diagSession())
-	return true
-}
-
 // SaveSession keeps the login cookies of the jar in the keychain.
 func SaveSession() error {
+	return saveSessionCookies(httpClient.Jar.Cookies(siteURL))
+}
+
+func saveSessionCookies(cookies []*http.Cookie) error {
 	var parts []string
-	for _, c := range httpClient.Jar.Cookies(siteURL) {
+	for _, c := range cookies {
 		if c.Name == "MUSIC_U" || c.Name == "__csrf" {
 			parts = append(parts, c.Name+"="+c.Value)
 		}
@@ -136,7 +120,7 @@ func SaveSession() error {
 		return errors.New("no session cookie")
 	}
 	err := writeSession([]byte(strings.Join(parts, "; ")))
-	diagf("save session: %s, error %v", diagSession(), err)
+	diagf("save session: %s, error %v", diagCookies(cookies), err)
 	return err
 }
 
@@ -150,8 +134,7 @@ func ClearSession() {
 	deleteSession()
 }
 
-// ErrBadCookie is ImportCookie's error for text that holds no MUSIC_U, or
-// one NetEase no longer takes.
+// ErrBadCookie reports a missing MUSIC_U or one NetEase no longer takes.
 var ErrBadCookie = errors.New("netease: cookie holds no live session")
 
 // parseCookie finds the session cookies in text pasted by the listener:
@@ -186,30 +169,6 @@ func parseCookie(text string) []*http.Cookie {
 	return cookies
 }
 
-// ImportCookie signs in with a session cookie copied from a browser signed
-// in at music.163.com, for listeners with no phone app to scan a QR code
-// with. It keeps the session as a QR login does and returns whose it is;
-// a cookie NetEase does not take leaves nobody signed in, ErrBadCookie.
-func ImportCookie(text string) (*Profile, error) {
-	cookies := parseCookie(text)
-	if cookies == nil {
-		return nil, ErrBadCookie
-	}
-	httpClient.Jar.SetCookies(siteURL, cookies)
-	prof, err := Account()
-	if err != nil || prof == nil {
-		ClearSession()
-		if err == nil {
-			err = ErrBadCookie
-		}
-		return nil, err
-	}
-	if err := SaveSession(); err != nil {
-		return prof, err
-	}
-	return prof, nil
-}
-
 type Profile struct {
 	UserID    int64  `json:"userId"`
 	Nickname  string `json:"nickname"`
@@ -226,47 +185,6 @@ func Account() (*Profile, error) {
 		diagf("account: NetEase knows no one by this session")
 	}
 	return res.Profile, err
-}
-
-// QRKey starts a QR code login: the code shows LoginURL(key). The login
-// goes through the eapi, as the desktop client's does.
-func QRKey() (string, error) {
-	var res struct {
-		Code   int    `json:"code"`
-		Unikey string `json:"unikey"`
-	}
-	diagf("qr login: start, jar %s", diagSession())
-	if err := eapiPost("/api/login/qrcode/unikey", map[string]any{"type": 3}, &res); err != nil {
-		return "", err
-	}
-	if res.Unikey == "" {
-		return "", fmt.Errorf("netease: no QR key (code %d)", res.Code)
-	}
-	return res.Unikey, nil
-}
-
-func LoginURL(key string) string { return "https://music.163.com/login?codekey=" + key }
-
-// QR login states, as NetEase reports them.
-const (
-	QRExpired   = 800
-	QRWaiting   = 801
-	QRScanned   = 802
-	QRConfirmed = 803
-)
-
-// QRCheck reports where the login of key is: a QR state, or another code
-// with NetEase's message when it refuses. Once scanned, it names who
-// scanned; once confirmed, the session cookie is in the jar.
-func QRCheck(key string) (code int, msg, nickname, avatar string, err error) {
-	var r struct {
-		Code      int    `json:"code"`
-		Message   string `json:"message"`
-		Nickname  string `json:"nickname"`
-		AvatarURL string `json:"avatarUrl"`
-	}
-	err = eapiPost("/api/login/qrcode/client/login", map[string]any{"key": key, "type": 3}, &r)
-	return r.Code, r.Message, r.Nickname, r.AvatarURL, err
 }
 
 // Logout forgets the session at once, and ends it with NetEase too, which

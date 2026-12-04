@@ -122,8 +122,7 @@ func (a *app) openPrivateMessages(user *netease.MessageUser) {
 	a.accountOpen = false
 	a.settingsView.open = false
 	if a.login.open {
-		a.login.open = false
-		a.login.gen++
+		a.closeLogin()
 	}
 	d := &a.dm
 	opening := !d.open

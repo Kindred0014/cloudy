@@ -98,6 +98,7 @@ type eapiAs struct {
 	client  map[string]string
 	ua      string
 	cookies []*http.Cookie // the session to send, if not the jar's
+	login   *http.Client   // a login attempt's cookies and transport
 }
 
 func eapiSend(ctx context.Context, as eapiAs, path string, data map[string]any, out any) error {
@@ -105,9 +106,17 @@ func eapiSend(ctx context.Context, as eapiAs, path string, data map[string]any, 
 	if as.client != nil {
 		client = as.client
 	}
+	sessionClient := httpClient
+	if as.login != nil {
+		sessionClient = as.login
+	}
+	requestClient := &http.Client{Timeout: sessionClient.Timeout}
+	if as.login != nil {
+		requestClient.Transport = as.login.Transport
+	}
 	cookies := as.cookies
 	if cookies == nil {
-		cookies = httpClient.Jar.Cookies(siteURL)
+		cookies = sessionClient.Jar.Cookies(siteURL)
 	}
 	header := eapiHeader(client, device(), cookies, time.Now())
 	data["header"] = header
@@ -133,7 +142,7 @@ func eapiSend(ctx context.Context, as eapiAs, path string, data map[string]any, 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	// Sent by hand: the jar would add the site's cookies to these.
 	start := time.Now()
-	res, err := (&http.Client{Timeout: httpClient.Timeout}).Do(req)
+	res, err := requestClient.Do(req)
 	if err != nil {
 		diagReply("EAPI", path, start, nil, nil, err)
 		return err
@@ -149,8 +158,8 @@ func eapiSend(ctx context.Context, as eapiAs, path string, data map[string]any, 
 	default:
 		diagReply("EAPI", path, start, res, &status, nil)
 	}
-	// Keep what it sets for the site, whichever host set it: not for a
-	// session of its own, which may no longer be the one signed in.
+	// Keep what it sets for the site in the request's jar, whichever host
+	// set it. A request using a cookie snapshot has no jar to update.
 	if set := res.Cookies(); len(set) > 0 && as.cookies == nil {
 		session := false
 		for _, c := range set {
@@ -158,8 +167,8 @@ func eapiSend(ctx context.Context, as eapiAs, path string, data map[string]any, 
 			c.Path = "/"
 			session = session || c.Name == "MUSIC_U"
 		}
-		httpClient.Jar.SetCookies(siteURL, set)
-		if session {
+		sessionClient.Jar.SetCookies(siteURL, set)
+		if session && as.login == nil {
 			diagf("session now %s", diagSession())
 		}
 	}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"runtime"
 	"strings"
 	"time"
@@ -11,41 +10,6 @@ import (
 
 	"netease-music-mygo/internal/netease"
 )
-
-// loginState is a QR code login under way.
-type loginState struct {
-	open     bool
-	gen      int // counts logins, to stop the polls of closed ones
-	key      string
-	code     *qr.Code
-	status   int // a QR state, or 0 while the code loads
-	scanner  string
-	avatar   string
-	err      string
-	finished bool
-
-	// cookie is the other way in, for those with no phone app to scan
-	// with: a session cookie pasted from a browser.
-	cookie     bool
-	cookieText string
-	cookieBusy bool
-	cookieErr  string
-}
-
-// boot signs in with the session in the keychain, if any, then loads the
-// home page for whoever is listening.
-func (a *app) boot() {
-	a.homeLoading = true
-	go func() {
-		var prof *netease.Profile
-		if netease.RestoreSession() {
-			prof = accountAtBoot()
-		}
-		a.post(func() {
-			a.signedIn(prof)
-		})
-	}()
-}
 
 // nextLogin ends the login so far: what was asked for it comes to nothing,
 // and what it still sends stops.
@@ -115,93 +79,8 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.loadMyAlbums()
 }
 
-func (a *app) openLogin() {
-	a.closePrivateMessages()
-	a.login = loginState{open: true, gen: a.login.gen + 1}
-	gen := a.login.gen
-	go func() {
-		key, err := netease.QRKey()
-		var code *qr.Code
-		if err == nil {
-			code, err = qr.Encode(netease.LoginURL(key), qr.M)
-		}
-		a.post(func() {
-			if gen != a.login.gen {
-				return
-			}
-			if err != nil {
-				a.login.err = "无法获取二维码，请检查网络"
-				return
-			}
-			a.login.key, a.login.code, a.login.status = key, code, netease.QRWaiting
-			a.pollLogin(gen, key)
-		})
-	}()
-}
-
-// pollLogin asks every two seconds whether the code was scanned, until the
-// login ends or the dialog closes.
-func (a *app) pollLogin(gen int, key string) {
-	go func() {
-		for {
-			time.Sleep(2 * time.Second)
-			code, msg, name, avatar, err := netease.QRCheck(key)
-			var prof *netease.Profile
-			if code == netease.QRConfirmed {
-				netease.SaveSession()
-				prof, _ = netease.Account()
-			}
-			done := make(chan bool, 1)
-			a.post(func() {
-				l := &a.login
-				if gen != l.gen || !l.open {
-					done <- true
-					return
-				}
-				switch {
-				case err != nil:
-					// Try again: the network may come back.
-				case code == netease.QRConfirmed:
-					l.status, l.finished = code, true
-					a.signedIn(prof)
-					if prof != nil {
-						a.pickUp(prof.UserID)
-					}
-					a.closeLoginSoon(gen)
-				case code == netease.QRExpired || code == netease.QRWaiting || code == netease.QRScanned:
-					l.status = code
-					if name != "" {
-						l.scanner, l.avatar = name, avatar
-					}
-				default:
-					l.err = msg
-					if l.err == "" {
-						l.err = "登录失败，请稍后再试"
-					}
-				}
-				done <- l.status == netease.QRExpired || l.finished || l.err != ""
-			})
-			if <-done {
-				return
-			}
-		}
-	}()
-}
-
-// closeLoginSoon closes the dialog a moment after it showed the welcome.
-func (a *app) closeLoginSoon(gen int) {
-	go func() {
-		time.Sleep(1200 * time.Millisecond)
-		a.post(func() {
-			if gen == a.login.gen {
-				a.login.open = false
-			}
-		})
-	}()
-}
-
 func (a *app) signOut() {
-	a.login.gen++
+	a.closeLogin()
 	// First, so that what signedIn(nil) loads is nobody's.
 	netease.Logout()
 	a.signedIn(nil)
@@ -296,9 +175,13 @@ func (a *app) loginDialog(c *ui.Context) {
 		})
 		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
 		if !l.finished && textLink(c.Key("to-cookie"), "没有手机 App？使用 Cookie 登录", p.muted).Clicked() {
+			l.stopRequest()
 			l.cookie, l.cookieErr = true, ""
 		}
 	})
+	if !l.open {
+		l.stopRequest()
+	}
 }
 
 // cookieLogin is the other face of the login dialog: a field for the
@@ -322,7 +205,7 @@ func (a *app) cookieLogin(c *ui.Context, panel ui.Element) {
 		FontSize(11.5).TextColor(p.faint).LineHeight(1.45).Margin(8, 0, 0, 0)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(16, 0, 0, 0).Children(func() {
 		if textLink(c.Key("to-qr"), "返回扫码登录", p.muted).Clicked() {
-			l.cookie, l.cookieErr = false, ""
+			a.openLogin()
 		}
 		ui.Box(c).Grow(1)
 		label := "登录"
@@ -333,40 +216,6 @@ func (a *app) cookieLogin(c *ui.Context, panel ui.Element) {
 			a.importCookie()
 		}
 	})
-}
-
-// importCookie signs in with the cookie in the login dialog, off the frame.
-func (a *app) importCookie() {
-	l := &a.login
-	if l.cookieBusy || strings.TrimSpace(l.cookieText) == "" {
-		return
-	}
-	l.cookieBusy, l.cookieErr = true, ""
-	gen, text := l.gen, l.cookieText
-	go func() {
-		prof, err := netease.ImportCookie(text)
-		a.post(func() {
-			l := &a.login
-			if gen != l.gen {
-				return
-			}
-			l.cookieBusy = false
-			switch {
-			case errors.Is(err, netease.ErrBadCookie):
-				l.cookieErr = "Cookie 无效或已过期，请重新复制 MUSIC_U"
-			case prof == nil:
-				l.cookieErr = "无法验证 Cookie，请检查网络"
-			default:
-				// Signed in, even if the keychain would not keep the session:
-				// then it lasts until the app quits.
-				l.cookieText, l.finished = "", true
-				l.scanner, l.avatar = prof.Nickname, prof.AvatarURL
-				a.signedIn(prof)
-				a.pickUp(prof.UserID)
-				a.closeLoginSoon(gen)
-			}
-		})
-	}()
 }
 
 // textLink is a line of small words that does something when clicked,
@@ -615,35 +464,3 @@ func (a *app) playlistButton(c *ui.Context, pl *netease.Playlist, mine, sortable
 	}
 	return b
 }
-
-// bootRetries is how long, and how often, the session in the keychain is
-// tried again while NetEase cannot be reached: started at login, the app
-// opens before the network is up, and a first failed try showed the
-// listener signed out at every boot. Tests shorten it.
-var bootRetries = struct {
-	every time.Duration
-	tries int
-}{3 * time.Second, 40}
-
-// accountAtBoot returns who the session restored belongs to, asking again
-// while the network is not up yet, or nil once NetEase says the session
-// has expired (forgetting it then) or still cannot be reached after
-// bootRetries. Only an answer from NetEase signs the listener out.
-func accountAtBoot() *netease.Profile {
-	for try := 0; ; try++ {
-		p, err := accountOf()
-		switch {
-		case err == nil && p == nil:
-			netease.ClearSession() // expired
-			return nil
-		case err == nil:
-			return p
-		case try+1 >= bootRetries.tries:
-			return nil
-		}
-		time.Sleep(bootRetries.every)
-	}
-}
-
-// accountOf is netease.Account; tests replace it.
-var accountOf = netease.Account

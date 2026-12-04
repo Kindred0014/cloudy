@@ -1,6 +1,7 @@
 package netease
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -15,11 +16,12 @@ func TestQRLoginLive(t *testing.T) {
 	}
 	// A device of the test's own, out of the keychain.
 	deviceOnce.Do(func() { deviceID = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123" })
-	key, err := QRKey()
+	attempt := NewLoginAttempt()
+	key, err := attempt.QRKey(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, msg, _, _, err := QRCheck(key)
+	code, msg, _, _, err := attempt.QRCheck(context.Background(), key)
 	if err != nil || code != QRWaiting {
 		t.Fatalf("check: %d %q %v", code, msg, err)
 	}

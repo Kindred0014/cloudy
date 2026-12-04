@@ -14,24 +14,27 @@ import (
 // Started at login before the network is up, the session is asked about
 // again instead of the listener being shown signed out.
 func TestAccountAtBootRetries(t *testing.T) {
-	old, oldRetries := accountOf, bootRetries
-	defer func() { accountOf, bootRetries = old, oldRetries }()
+	oldRetries := bootRetries
+	defer func() { bootRetries = oldRetries }()
 	bootRetries.every, bootRetries.tries = time.Millisecond, 5
 	calls := 0
-	accountOf = func() (*netease.Profile, error) {
+	account := func() (*netease.Profile, error) {
 		calls++
 		if calls < 3 {
 			return nil, errors.New("dial tcp: no network")
 		}
 		return &netease.Profile{UserID: 7}, nil
 	}
-	if p := accountAtBoot(); p == nil || p.UserID != 7 || calls != 3 {
+	if p, expired := accountAtBoot(account); p == nil || p.UserID != 7 || calls != 3 || expired {
 		t.Fatalf("profile %+v after %d calls", p, calls)
 	}
 	calls = 0
-	accountOf = func() (*netease.Profile, error) { calls++; return nil, errors.New("offline") }
-	if p := accountAtBoot(); p != nil || calls != 5 {
+	account = func() (*netease.Profile, error) { calls++; return nil, errors.New("offline") }
+	if p, expired := accountAtBoot(account); p != nil || calls != 5 || expired {
 		t.Fatalf("offline: %+v after %d calls", p, calls)
+	}
+	if p, expired := accountAtBoot(func() (*netease.Profile, error) { return nil, nil }); p != nil || !expired {
+		t.Fatalf("expired: profile %+v, expired %t", p, expired)
 	}
 }
 
