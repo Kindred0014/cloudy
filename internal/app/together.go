@@ -22,8 +22,9 @@ import (
 // views show of it. Everything here is read and changed on the main thread;
 // the session, whose calls wait on NetEase, only from goroutines.
 type togetherState struct {
-	s   *together.Session
-	gen int // counts rooms and accounts: what an older one answers is dropped
+	s      *together.Session
+	client netease.TogetherClient
+	gen    int // counts rooms and accounts: what an older one answers is dropped
 
 	in   bool
 	room together.Room
@@ -95,8 +96,8 @@ type togetherEnd struct {
 }
 
 // newTogetherSession is the session of an account; tests replace it.
-var newTogetherSession = func(me int64) *together.Session {
-	return together.New(together.NetEase(), me, time.Now)
+var newTogetherSession = func(client together.API, me int64) *together.Session {
+	return together.New(client, me, time.Now)
 }
 
 // togetherSignedIn leaves the room of the account before, here only, and
@@ -109,7 +110,8 @@ func (a *app) togetherSignedIn(prof *netease.Profile) {
 	if prof == nil || isolatedProfile {
 		return
 	}
-	t.s = newTogetherSession(prof.UserID)
+	t.client = a.accountWrites.Together()
+	t.s = newTogetherSession(t.client, prof.UserID)
 	gen, s := t.gen, t.s
 	go func() {
 		room, ok, _ := s.Restore()
@@ -263,11 +265,11 @@ func (a *app) togetherCreate(tr *netease.Track, invite int64) {
 		return
 	}
 	t.busy = "create"
-	gen, s := t.gen, t.s
+	gen, s, client := t.gen, t.s, t.client
 	go func() {
 		room, err := s.Create(l)
 		if err == nil && invite != 0 {
-			err = netease.TogetherInvite(room.ID, invite)
+			err = client.Invite(room.ID, invite)
 		}
 		a.post(func() {
 			if gen != a.together.gen {
@@ -324,9 +326,9 @@ func (a *app) togetherInvite(user int64) {
 		return
 	}
 	t.busy = "invite"
-	gen, room := t.gen, t.room.ID
+	gen, room, client := t.gen, t.room.ID, t.client
 	go func() {
-		err := netease.TogetherInvite(room, user)
+		err := client.Invite(room, user)
 		a.post(func() {
 			if gen != a.together.gen {
 				return

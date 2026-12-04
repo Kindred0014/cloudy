@@ -189,15 +189,23 @@ func (e *TogetherError) Gone() bool { return e.Code == 301 || e.Code == 488 }
 // togetherTrace, when set, is given every room call's answer as it came.
 var togetherTrace func(path string, data map[string]any, body []byte)
 
+// TogetherClient talks to a room using the same account for each request.
+type TogetherClient struct {
+	post accountPost
+}
+
 // togetherCall calls path with data, and decodes the "data" of an answer
 // with code 200 into out, failing on any other or on data.success false.
-func togetherCall(path string, data map[string]any, out any) error {
+func (c TogetherClient) togetherCall(path string, data map[string]any, out any) error {
+	if c.post == nil {
+		return errNoAccountSession
+	}
 	sent := make(map[string]any, len(data))
 	for k, v := range data {
 		sent[k] = v
 	}
 	var body json.RawMessage
-	if err := eapiPost(path, data, &body); err != nil {
+	if err := c.post(path, data, &body); err != nil {
 		return err
 	}
 	if togetherTrace != nil {
@@ -233,47 +241,47 @@ func togetherCall(path string, data map[string]any, out any) error {
 	return json.Unmarshal(res.Data, out)
 }
 
-// TogetherStatus is whether the account is in a room now.
-func TogetherStatus() (TogetherState, error) {
+// Status is whether the account is in a room now.
+func (c TogetherClient) Status() (TogetherState, error) {
 	var st TogetherState
-	err := togetherCall("/api/listen/together/status/get", map[string]any{}, &st)
+	err := c.togetherCall("/api/listen/together/status/get", map[string]any{}, &st)
 	return st, err
 }
 
-// TogetherCheck is whether a room can be joined.
-func TogetherCheck(roomID string) (TogetherJoinable, error) {
+// Check is whether a room can be joined.
+func (c TogetherClient) Check(roomID string) (TogetherJoinable, error) {
 	var j TogetherJoinable
-	err := togetherCall("/api/listen/together/room/check", map[string]any{"roomId": roomID}, &j)
+	err := c.togetherCall("/api/listen/together/room/check", map[string]any{"roomId": roomID}, &j)
 	return j, err
 }
 
-// TogetherCreate opens a room with the account in it.
-func TogetherCreate() (TogetherRoom, error) {
+// Create opens a room with the account in it.
+func (c TogetherClient) Create() (TogetherRoom, error) {
 	var res struct {
 		Room TogetherRoom `json:"roomInfo"`
 	}
-	err := togetherCall("/api/listen/together/room/create", map[string]any{"refer": "songplay_more"}, &res)
+	err := c.togetherCall("/api/listen/together/room/create", map[string]any{"refer": "songplay_more"}, &res)
 	if err == nil && res.Room.RoomID == "" {
 		err = errors.New("netease: room create: no room")
 	}
 	return res.Room, err
 }
 
-// TogetherAccept joins the room inviter asked the account to.
-func TogetherAccept(roomID string, inviter int64) (TogetherRoom, error) {
+// Accept joins the room inviter asked the account to.
+func (c TogetherClient) Accept(roomID string, inviter int64) (TogetherRoom, error) {
 	var res struct {
 		Room TogetherRoom `json:"roomInfo"`
 	}
-	err := togetherCall("/api/listen/together/play/invitation/accept", map[string]any{
+	err := c.togetherCall("/api/listen/together/play/invitation/accept", map[string]any{
 		"refer": "inbox_invite", "roomId": roomID, "inviterId": strconv.FormatInt(inviter, 10),
 	}, &res)
 	return res.Room, err
 }
 
-// TogetherSync is the room as it stands.
-func TogetherSync(roomID string) (TogetherSnapshot, error) {
+// Sync is the room as it stands.
+func (c TogetherClient) Sync(roomID string) (TogetherSnapshot, error) {
 	var snap TogetherSnapshot
-	err := togetherCall("/api/listen/together/sync/playlist/get", map[string]any{"roomId": roomID}, &snap)
+	err := c.togetherCall("/api/listen/together/sync/playlist/get", map[string]any{"roomId": roomID}, &snap)
 	return snap, err
 }
 
@@ -284,9 +292,9 @@ type TogetherBeat struct {
 	Server time.Time
 }
 
-// TogetherHeartbeat tells the room the account is still in it, with what it
+// Heartbeat tells the room the account is still in it, with what it
 // plays. Without it the room lapses, however often it is asked for.
-func TogetherHeartbeat(roomID string, song int64, playing bool, progress time.Duration) (TogetherBeat, error) {
+func (c TogetherClient) Heartbeat(roomID string, song int64, playing bool, progress time.Duration) (TogetherBeat, error) {
 	status := TogetherPause
 	if playing {
 		status = TogetherPlay
@@ -295,7 +303,7 @@ func TogetherHeartbeat(roomID string, song int64, playing bool, progress time.Du
 		TimeSpan float64 `json:"timeSpan"`
 		Time     int64   `json:"time"`
 	}
-	err := togetherCall("/api/listen/together/heartbeat", map[string]any{
+	err := c.togetherCall("/api/listen/together/heartbeat", map[string]any{
 		"roomId": roomID, "songId": strconv.FormatInt(song, 10),
 		"playStatus": status, "progress": strconv.FormatInt(progress.Milliseconds(), 10),
 	}, &res)
@@ -317,8 +325,8 @@ type TogetherReport struct {
 	Seq      int64
 }
 
-// TogetherSend sends a command to the room.
-func TogetherSend(roomID string, r TogetherReport) error {
+// Send sends a command to the room.
+func (c TogetherClient) Send(roomID string, r TogetherReport) error {
 	status := TogetherPause
 	if r.Playing {
 		status = TogetherPlay
@@ -334,14 +342,14 @@ func TogetherSend(roomID string, r TogetherReport) error {
 	if err != nil {
 		return err
 	}
-	return togetherCall("/api/listen/together/play/command/report",
+	return c.togetherCall("/api/listen/together/play/command/report",
 		map[string]any{"roomId": roomID, "commandInfo": string(info)}, nil)
 }
 
-// TogetherReplace sets the room's list: display in the listed order,
+// Replace sets the room's list: display in the listed order,
 // random in the shuffled one (display again unless mode is random), with
 // versions, the account's own one up, as the members' versions.
-func TogetherReplace(roomID string, display, random []int64, mode string, versions []TogetherVersion) error {
+func (c TogetherClient) Replace(roomID string, display, random []int64, mode string, versions []TogetherVersion) error {
 	ids := func(list []int64) []string {
 		out := make([]string, len(list))
 		for i, id := range list {
@@ -363,7 +371,7 @@ func TogetherReplace(roomID string, display, random []int64, mode string, versio
 	if err != nil {
 		return err
 	}
-	return togetherCall("/api/listen/together/sync/list/command/report",
+	return c.togetherCall("/api/listen/together/sync/list/command/report",
 		map[string]any{"roomId": roomID, "playlistParam": string(param)}, nil)
 }
 
@@ -376,25 +384,25 @@ type TogetherTotals struct {
 	AllSeconds int64 `json:"totalDuration"`
 }
 
-// TogetherEnd leaves the room, which may end it, and returns what NetEase
+// End leaves the room, which may end it, and returns what NetEase
 // counted of it (zero when it says nothing).
-func TogetherEnd(roomID string) (TogetherTotals, error) {
+func (c TogetherClient) End(roomID string) (TogetherTotals, error) {
 	var res struct {
 		Share *TogetherTotals `json:"shareInfo"`
 	}
-	err := togetherCall("/api/listen/together/end/v2", map[string]any{"roomId": roomID}, &res)
+	err := c.togetherCall("/api/listen/together/end/v2", map[string]any{"roomId": roomID}, &res)
 	if res.Share == nil {
 		return TogetherTotals{}, err
 	}
 	return *res.Share, err
 }
 
-// TogetherInvite asks user, by a private message from NetEase, to join.
-func TogetherInvite(roomID string, user int64) error {
+// Invite asks user, by a private message from NetEase, to join.
+func (c TogetherClient) Invite(roomID string, user int64) error {
 	var res struct {
 		Result bool `json:"result"`
 	}
-	err := togetherCall("/api/listen/together/invite/message/send",
+	err := c.togetherCall("/api/listen/together/invite/message/send",
 		map[string]any{"roomId": roomID, "acceptorId": strconv.FormatInt(user, 10)}, &res)
 	if err == nil && !res.Result {
 		err = errors.New("netease: listen together invite: not sent")

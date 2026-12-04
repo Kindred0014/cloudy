@@ -132,8 +132,8 @@ func TestQueueRowLeaveFrames(t *testing.T) {
 // A song taken out of the listener's playlist leaves its row where it
 // was, the songs after it closing up; the list sorted again simply shows.
 func TestPlaylistSongLeaves(t *testing.T) {
-	removeFromPlaylist = func(int64, ...int64) error { return nil }
-	defer func() { removeFromPlaylist = netease.RemoveFromPlaylist }()
+	removeFromPlaylist = func(*netease.AccountWrites, int64, ...int64) error { return nil }
+	defer func() { removeFromPlaylist = (*netease.AccountWrites).RemoveFromPlaylist }()
 	a := editTestApp()
 	pl := a.playlists[10]
 	for i := range 5 {
@@ -180,8 +180,8 @@ func TestPlaylistSongLeaveFrames(t *testing.T) {
 		t.Skip("NM_FRAMES not set")
 	}
 	os.MkdirAll(dir, 0o755)
-	removeFromPlaylist = func(int64, ...int64) error { return nil }
-	defer func() { removeFromPlaylist = netease.RemoveFromPlaylist }()
+	removeFromPlaylist = func(*netease.AccountWrites, int64, ...int64) error { return nil }
+	defer func() { removeFromPlaylist = (*netease.AccountWrites).RemoveFromPlaylist }()
 	for _, dark := range []bool{false, true} {
 		a := editTestApp()
 		pl := a.playlists[10]

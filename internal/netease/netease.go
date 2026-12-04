@@ -217,6 +217,10 @@ func get(path string, query url.Values, out any) error {
 }
 
 func getContext(ctx context.Context, path string, query url.Values, out any) error {
+	return getWith(ctx, httpClient, nil, path, query, out)
+}
+
+func getWith(ctx context.Context, client *http.Client, cookies []*http.Cookie, path string, query url.Values, out any) error {
 	u := apiBase + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -225,7 +229,10 @@ func getContext(ctx context.Context, path string, query url.Values, out any) err
 	if err != nil {
 		return err
 	}
-	return do(req, out)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	return doWith(client, req, out)
 }
 
 func post(path string, form url.Values, out any) error {
@@ -238,10 +245,14 @@ func post(path string, form url.Values, out any) error {
 }
 
 func do(req *http.Request, out any) error {
+	return doWith(httpClient, req, out)
+}
+
+func doWith(client *http.Client, req *http.Request, out any) error {
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Referer", apiBase+"/")
 	start := time.Now()
-	res, err := httpClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		diagReply(req.Method, req.URL.Path, start, nil, nil, err)
 		return err
@@ -258,10 +269,12 @@ func do(req *http.Request, out any) error {
 		return fmt.Errorf("netease: %s: %w", req.URL.Path, err)
 	}
 	diagReply(req.Method, req.URL.Path, start, res, &status, nil)
-	for _, c := range res.Cookies() {
-		if c.Name == "MUSIC_U" {
-			diagf("session now %s", diagSession())
-			break
+	if client.Jar != nil {
+		for _, c := range res.Cookies() {
+			if c.Name == "MUSIC_U" {
+				diagf("session now %s", diagSession())
+				break
+			}
 		}
 	}
 	if status.Code != 200 {

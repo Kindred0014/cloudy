@@ -14,7 +14,7 @@ import (
 // back to what NetEase has.
 
 // movePlaylistSongs moves songs with NetEase; tests replace it.
-var movePlaylistSongs = netease.MovePlaylistSongs
+var movePlaylistSongs = (*netease.AccountWrites).MovePlaylistSongs
 
 // An orderMove is songs to move to before another, or to netease.AtEnd.
 type orderMove struct {
@@ -25,8 +25,9 @@ type orderMove struct {
 // An orderEdit is the moves of a playlist NetEase has not answered yet, the
 // first on its way, and its songs before them.
 type orderEdit struct {
-	moves  []orderMove
-	before []netease.Track
+	moves   []orderMove
+	before  []netease.Track
+	account *netease.AccountWrites
 }
 
 // orderedHere reports whether the listener may change the order of playlist
@@ -80,7 +81,7 @@ func (a *app) moveSongs(pid int64, songs []int64, before int64) {
 	}
 	e := a.orderEdits[pid]
 	if e == nil {
-		e = &orderEdit{before: was}
+		e = &orderEdit{before: was, account: a.accountWrites}
 		a.orderEdits[pid] = e
 	}
 	e.moves = append(e.moves, orderMove{songs, before})
@@ -114,7 +115,7 @@ func reorderTracks(pl *netease.Playlist, songs []int64, before int64) bool {
 
 // sendMove tells NetEase the first of the moves of playlist pid.
 func (a *app) sendMove(pid int64, e *orderEdit) {
-	gen, ends, m := a.accountGen, a.loginEnds(), e.moves[0]
+	gen, ends, m, send := a.accountGen, a.loginEnds(), e.moves[0], movePlaylistSongs
 	go func() {
 		// Not as another account.
 		select {
@@ -122,7 +123,7 @@ func (a *app) sendMove(pid int64, e *orderEdit) {
 			return
 		default:
 		}
-		order, err := movePlaylistSongs(pid, m.songs, m.before)
+		order, err := send(e.account, pid, m.songs, m.before)
 		a.post(func() {
 			if gen == a.accountGen && a.orderEdits[pid] == e {
 				a.moveAnswered(pid, e, order, err)

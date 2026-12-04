@@ -16,11 +16,11 @@ import (
 
 // These edit playlists with NetEase; tests replace them.
 var (
-	createPlaylist     = netease.CreatePlaylist
-	renamePlaylist     = netease.RenamePlaylist
-	addToPlaylist      = netease.AddToPlaylist
-	removeFromPlaylist = netease.RemoveFromPlaylist
-	deletePlaylist     = netease.DeletePlaylist
+	createPlaylist     = (*netease.AccountWrites).CreatePlaylist
+	renamePlaylist     = (*netease.AccountWrites).RenamePlaylist
+	addToPlaylist      = (*netease.AccountWrites).AddToPlaylist
+	removeFromPlaylist = (*netease.AccountWrites).RemoveFromPlaylist
+	deletePlaylist     = (*netease.AccountWrites).DeletePlaylist
 	savePlaylist       = netease.SubscribePlaylist
 )
 
@@ -190,6 +190,7 @@ func (a *app) submitName() {
 	if name == "" || d.busy {
 		return
 	}
+	gen, account := a.accountGen, a.accountWrites
 	if d.rename != 0 {
 		id := d.rename
 		d.open = false
@@ -199,10 +200,11 @@ func (a *app) submitName() {
 		}
 		old := pl.Name
 		a.setPlaylistName(id, name)
+		send := renamePlaylist
 		go func() {
-			err := renamePlaylist(id, name)
+			err := send(account, id, name)
 			a.post(func() {
-				if err != nil {
+				if gen == a.accountGen && err != nil {
 					a.setPlaylistName(id, old)
 					a.toast = "重命名失败，请稍后再试"
 				}
@@ -212,9 +214,9 @@ func (a *app) submitName() {
 	}
 	d.busy = true
 	add, addAll := d.add, d.addAll
-	gen := a.accountGen
+	send := createPlaylist
 	go func() {
-		pl, err := createPlaylist(name)
+		pl, err := send(account, name)
 		a.post(func() { a.playlistCreated(gen, pl, err, add, addAll) })
 	}()
 }
@@ -222,11 +224,10 @@ func (a *app) submitName() {
 // playlistCreated shows a playlist just made, and adds the songs it was made
 // for, unless another login took the place of the one that made it.
 func (a *app) playlistCreated(gen int, pl *netease.Playlist, err error, add *netease.Track, addAll []netease.Track) {
-	a.naming.busy = false
 	if gen != a.accountGen {
-		a.naming.open = false
 		return
 	}
+	a.naming.busy = false
 	if err != nil {
 		a.toast = "创建歌单失败，请稍后再试"
 		return
@@ -277,9 +278,13 @@ func (a *app) deleteChosen() {
 		}
 		a.show(r)
 	}
+	gen, account, send := a.accountGen, a.accountWrites, deletePlaylist
 	go func() {
-		err := deletePlaylist(id)
+		err := send(account, id)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			if err != nil {
 				a.mine = slices.Insert(a.mine, min(i, len(a.mine)), pl)
 				a.toast = "删除失败，请稍后再试"
@@ -303,9 +308,13 @@ func (a *app) setPlaylistName(id int64, name string) {
 // addTo adds tr to the listener's playlist pid; a toast says how it went.
 func (a *app) addTo(pid int64, tr *netease.Track) {
 	id := tr.ID
+	gen, account, send := a.accountGen, a.accountWrites, addToPlaylist
 	go func() {
-		err := addToPlaylist(pid, id)
+		err := send(account, pid, id)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			switch {
 			case errors.Is(err, netease.ErrInPlaylist):
 				a.toast = "歌曲已在歌单中"
@@ -341,9 +350,13 @@ func (a *app) addAllTo(pid int64, tracks []netease.Track) {
 		a.toast = "没有可以加入歌单的歌曲"
 		return
 	}
+	gen, account, send := a.accountGen, a.accountWrites, addToPlaylist
 	go func() {
-		err := addToPlaylist(pid, ids...)
+		err := send(account, pid, ids...)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			switch {
 			case errors.Is(err, netease.ErrInPlaylist):
 				a.toast = "这些歌曲已在歌单中"
@@ -391,9 +404,13 @@ func (a *app) removeFrom(pid int64, tr *netease.Track) {
 		before = pl.Tracks
 		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t netease.Track) bool { return t.ID == id })
 	}
+	gen, account, send := a.accountGen, a.accountWrites, removeFromPlaylist
 	go func() {
-		err := removeFromPlaylist(pid, id)
+		err := send(account, pid, id)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			if err != nil {
 				if pl != nil && a.playlists[pid] == pl {
 					pl.Tracks = before

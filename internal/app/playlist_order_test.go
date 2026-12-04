@@ -20,6 +20,8 @@ func orderTestApp(t *testing.T) (a *app, calls chan orderMove, answers chan erro
 	fetched, mine := fetchPlaylist, movePlaylistSongs
 	t.Cleanup(func() { fetchPlaylist, movePlaylistSongs = fetched, mine })
 	a = editTestApp()
+	account := new(netease.AccountWrites)
+	a.accountWrites = account
 	var tracks []netease.Track
 	var ids []int64
 	for i := int64(1); i <= 5; i++ {
@@ -28,7 +30,10 @@ func orderTestApp(t *testing.T) (a *app, calls chan orderMove, answers chan erro
 	}
 	a.playlists[10].Tracks = tracks
 	a.motion = motionOff
-	movePlaylistSongs = func(_ int64, songs []int64, before int64) ([]int64, error) {
+	movePlaylistSongs = func(got *netease.AccountWrites, _ int64, songs []int64, before int64) ([]int64, error) {
+		if got != account {
+			t.Error("a queued move lost its account")
+		}
 		calls <- orderMove{songs, before}
 		if err := <-answers; err != nil {
 			return nil, err
@@ -248,6 +253,7 @@ func TestMovesGoOneByOne(t *testing.T) {
 	a, calls, answers := orderTestApp(t)
 	a.moveSongs(10, []int64{5}, netease.AtTop)
 	a.moveSongs(10, []int64{1}, netease.AtEnd)
+	a.accountWrites = new(netease.AccountWrites)
 	wantCall(t, calls, []int64{5}, netease.AtTop)
 	select {
 	case m := <-calls:

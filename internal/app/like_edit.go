@@ -11,6 +11,7 @@ import (
 // clicks change desired while the requests for this song run in order.
 type likeEdit struct {
 	track                    netease.Track
+	account                  *netease.AccountWrites
 	confirmed, desired, busy bool
 	positions                map[int64]int
 	timer                    *time.Timer
@@ -22,7 +23,7 @@ const (
 )
 
 func (a *app) newLikeEdit(tr *netease.Track) *likeEdit {
-	e := &likeEdit{track: *tr, confirmed: a.liked[tr.ID], positions: map[int64]int{}}
+	e := &likeEdit{track: *tr, account: a.accountWrites, confirmed: a.liked[tr.ID], positions: map[int64]int{}}
 	for id, pl := range a.playlists {
 		if a.isLikedPlaylist(id) {
 			e.positions[id] = slices.IndexFunc(pl.Tracks, func(t netease.Track) bool { return t.ID == tr.ID })
@@ -94,9 +95,9 @@ func (a *app) flushLike(id int64, e *likeEdit, now time.Time) {
 	}
 	e.busy = true
 	a.likeNext = now.Add(likeRequestGap)
-	gen, like := a.accountGen, e.desired
+	gen, like, send := a.accountGen, e.desired, likeSong
 	go func() {
-		err := likeSong(id, like)
+		err := send(e.account, id, like)
 		a.post(func() {
 			if a.likeEdits[id] == e {
 				a.likeAnswered(gen, id, like, err)

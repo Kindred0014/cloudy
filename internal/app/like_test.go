@@ -19,8 +19,8 @@ import (
 
 func TestLikeFromPlayerBar(t *testing.T) {
 	calls := make(chan bool, 4)
-	likeSong = func(id int64, like bool) error { calls <- like; return nil }
-	defer func() { likeSong = netease.Like }()
+	likeSong = func(_ *netease.AccountWrites, id int64, like bool) error { calls <- like; return nil }
+	defer func() { likeSong = (*netease.AccountWrites).Like }()
 
 	a := newTestApp()
 	a.settings = defaultSettings()
@@ -67,9 +67,12 @@ func TestLikeEpisode(t *testing.T) {
 	}
 	calls := make(chan call, 4)
 	likeProgram = func(id int64, like bool) error { calls <- call{id, like}; return nil }
-	likeSong = func(int64, bool) error { t.Error("liked the episode's audio as a song"); return nil }
+	likeSong = func(*netease.AccountWrites, int64, bool) error {
+		t.Error("liked the episode's audio as a song")
+		return nil
+	}
 	defer func() {
-		programsLiked, likeProgram, likeSong = netease.ProgramsLiked, netease.LikeProgram, netease.Like
+		programsLiked, likeProgram, likeSong = netease.ProgramsLiked, netease.LikeProgram, (*netease.AccountWrites).Like
 	}()
 
 	a := newTestApp()
@@ -167,8 +170,8 @@ func TestLikeBurstFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	likeSong = func(int64, bool) error { return nil }
-	defer func() { likeSong = netease.Like }()
+	likeSong = func(*netease.AccountWrites, int64, bool) error { return nil }
+	defer func() { likeSong = (*netease.AccountWrites).Like }()
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.profile = &netease.Profile{UserID: 1}
@@ -470,8 +473,8 @@ func TestSegmentedFrames(t *testing.T) {
 
 // ⌘D likes the song playing, and again unlikes it, saying so in a toast.
 func TestLikeCurrent(t *testing.T) {
-	likeSong = func(int64, bool) error { return nil }
-	defer func() { likeSong = netease.Like }()
+	likeSong = func(*netease.AccountWrites, int64, bool) error { return nil }
+	defer func() { likeSong = (*netease.AccountWrites).Like }()
 	a := newTestApp()
 	a.pl.Cue([]netease.Track{{ID: 7, Name: "宝船"}})
 	a.profile = &netease.Profile{UserID: 1}

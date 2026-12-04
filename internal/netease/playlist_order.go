@@ -1,6 +1,7 @@
 package netease
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,27 +36,35 @@ const (
 var (
 	askTrackIDs = trackIDs
 	sendOrder   = func(pid int64, ids []int64) error {
-		var res struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		}
-		b, _ := json.Marshal(ids)
-		data := map[string]any{"op": "update", "pid": strconv.FormatInt(pid, 10), "trackIds": string(b)}
-		if err := eapiPost("/api/playlist/manipulate/tracks", data, &res); err != nil {
-			return err
-		}
-		if res.Code != 200 {
-			return fmt.Errorf("netease: order playlist songs: code %d %s", res.Code, res.Message)
-		}
-		return nil
+		return sendOrderWith(eapiPost, pid, ids)
 	}
 	addBack = func(pid int64, ids []int64) error { return manipulateLocked("add", pid, ids) }
 	// orderWait is how long NetEase has to show an order, between looks.
 	orderWait = 700 * time.Millisecond
 )
 
+func sendOrderWith(post accountPost, pid int64, ids []int64) error {
+	var res struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	b, _ := json.Marshal(ids)
+	data := map[string]any{"op": "update", "pid": strconv.FormatInt(pid, 10), "trackIds": string(b)}
+	if err := post("/api/playlist/manipulate/tracks", data, &res); err != nil {
+		return err
+	}
+	if res.Code != 200 {
+		return fmt.Errorf("netease: order playlist songs: code %d %s", res.Code, res.Message)
+	}
+	return nil
+}
+
 // trackIDs is the IDs of all songs of playlist pid, as NetEase has them now.
 func trackIDs(pid int64) ([]int64, error) {
+	return trackIDsWith(get, pid)
+}
+
+func trackIDsWith(get func(string, url.Values, any) error, pid int64) ([]int64, error) {
 	var res struct {
 		Code     int      `json:"code"`
 		Playlist Playlist `json:"playlist"`
@@ -80,9 +89,17 @@ func trackIDs(pid int64) ([]int64, error) {
 // order, to before the song before, or to AtTop or AtEnd. It returns the
 // order the playlist has then. Songs it has not any more are left out.
 func MovePlaylistSongs(pid int64, songs []int64, before int64) ([]int64, error) {
+	return movePlaylistSongsWith(context.Background(), pid, songs, before, askTrackIDs, sendOrder, addBack)
+}
+
+func movePlaylistSongsWith(ctx context.Context, pid int64, songs []int64, before int64,
+	read func(int64) ([]int64, error), send, restore func(int64, []int64) error) ([]int64, error) {
 	playlistEdits.Lock()
 	defer playlistEdits.Unlock()
-	had, err := askTrackIDs(pid)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	had, err := read(pid)
 	if err != nil {
 		return nil, err
 	}
@@ -93,22 +110,26 @@ func MovePlaylistSongs(pid int64, songs []int64, before int64) ([]int64, error) 
 	if slices.Equal(want, had) {
 		return had, nil
 	}
-	if err := sendOrder(pid, want); err != nil {
+	if err := send(pid, want); err != nil {
 		return nil, err
 	}
 	var got []int64
 	for range 4 {
-		if got, err = askTrackIDs(pid); err == nil && slices.Equal(got, want) {
+		if got, err = read(pid); err == nil && slices.Equal(got, want) {
 			return got, nil
 		}
-		time.Sleep(orderWait)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(orderWait):
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	// Moving songs must lose none: those gone are added again.
 	if lost := without(want, got); len(lost) > 0 {
-		return nil, errors.Join(ErrPlaylistOrder, addBack(pid, lost))
+		return nil, errors.Join(ErrPlaylistOrder, restore(pid, lost))
 	}
 	return nil, ErrPlaylistOrder
 }

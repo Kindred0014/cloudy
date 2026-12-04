@@ -139,7 +139,7 @@ func TestTrayPopupCommands(t *testing.T) {
 
 	realLike := likeSong
 	requests := make(chan bool, 2)
-	likeSong = func(id int64, like bool) error {
+	likeSong = func(_ *netease.AccountWrites, id int64, like bool) error {
 		if id != 7 {
 			t.Errorf("wrong liked song %d", id)
 		}

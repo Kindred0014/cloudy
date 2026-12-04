@@ -143,7 +143,8 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 		doing, done = "正在取消喜欢 %d 首…", "已取消喜欢 %d 首"
 	}
 	a.toast = fmt.Sprintf(doing, len(ids))
-	gen, ends := a.accountGen, a.loginEnds()
+	gen, ends, account, send := a.accountGen, a.loginEnds(), a.accountWrites, likeSong
+	pause := batchLikePause
 	go func() {
 		failed, reason := 0, ""
 		for i, id := range ids {
@@ -153,7 +154,7 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 				return
 			default:
 			}
-			if err := likeSong(id, like); err != nil {
+			if err := send(account, id, like); err != nil {
 				failed++
 				reason = cmp.Or(netease.Reason(err), reason)
 				a.post(func() {
@@ -170,11 +171,11 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 					}
 				})
 			}
-			if i+1 < len(ids) && batchLikePause > 0 {
+			if i+1 < len(ids) && pause > 0 {
 				select {
 				case <-ends:
 					return
-				case <-time.After(batchLikePause):
+				case <-time.After(pause):
 				}
 			}
 		}

@@ -94,7 +94,8 @@ type app struct {
 	accountGen int // rejects results from an earlier login, including the same account
 	// loginDone is closed as another login takes the place of the one in
 	// accountGen: work sent in steps stops, not to go on as another account.
-	loginDone chan struct{}
+	loginDone     chan struct{}
+	accountWrites *netease.AccountWrites
 	// privAsked is when NetEase was last asked what may be played of a
 	// song, and queueRechecked when the queue was (playable_recheck.go).
 	privAsked map[int64]time.Time

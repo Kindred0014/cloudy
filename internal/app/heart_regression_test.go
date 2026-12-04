@@ -18,7 +18,7 @@ import (
 func TestLikeBurstCoalescesBeforeRequest(t *testing.T) {
 	old := likeSong
 	calls := make(chan bool, 8)
-	likeSong = func(_ int64, like bool) error { calls <- like; return nil }
+	likeSong = func(_ *netease.AccountWrites, _ int64, like bool) error { calls <- like; return nil }
 	defer func() { likeSong = old }()
 	a, pl := likedTestPage()
 	tr := pl.Tracks[10]
@@ -48,7 +48,7 @@ func TestLikeBurstCoalescesBeforeRequest(t *testing.T) {
 func TestLikeFailureDoesNotLockFurtherActions(t *testing.T) {
 	old := likeSong
 	calls := make(chan bool, 4)
-	likeSong = func(_ int64, like bool) error { calls <- like; return nil }
+	likeSong = func(_ *netease.AccountWrites, _ int64, like bool) error { calls <- like; return nil }
 	defer func() { likeSong = old }()
 	a, pl := likedTestPage()
 	tr := pl.Tracks[10]
@@ -82,7 +82,7 @@ func TestLikeFailureDoesNotLockFurtherActions(t *testing.T) {
 // says that reason rather than "try again later"; one without says that still.
 func TestLikeRefusalSaysWhy(t *testing.T) {
 	old := likeSong
-	likeSong = func(int64, bool) error { return nil }
+	likeSong = func(*netease.AccountWrites, int64, bool) error { return nil }
 	defer func() { likeSong = old }()
 	a, pl := likedTestPage()
 	tr := pl.Tracks[10]
@@ -104,7 +104,7 @@ func TestLikeRefusalSaysWhy(t *testing.T) {
 func TestLikeRequestOwnershipAndSpacing(t *testing.T) {
 	old := likeSong
 	calls := make(chan int64, 4)
-	likeSong = func(id int64, _ bool) error { calls <- id; return nil }
+	likeSong = func(_ *netease.AccountWrites, id int64, _ bool) error { calls <- id; return nil }
 	defer func() { likeSong = old }()
 	a, pl := likedTestPage()
 	x, y := pl.Tracks[10], pl.Tracks[20]

@@ -39,8 +39,11 @@ func editTestApp() *app {
 func TestAddSongToPlaylist(t *testing.T) {
 	type add struct{ pid, song int64 }
 	calls := make(chan add, 1)
-	addToPlaylist = func(pid int64, songs ...int64) error { calls <- add{pid, songs[0]}; return nil }
-	defer func() { addToPlaylist = netease.AddToPlaylist }()
+	addToPlaylist = func(_ *netease.AccountWrites, pid int64, songs ...int64) error {
+		calls <- add{pid, songs[0]}
+		return nil
+	}
+	defer func() { addToPlaylist = (*netease.AccountWrites).AddToPlaylist }()
 
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -79,8 +82,11 @@ func TestAddSongToPlaylist(t *testing.T) {
 func TestRemoveSongFromPlaylist(t *testing.T) {
 	type del struct{ pid, song int64 }
 	calls := make(chan del, 1)
-	removeFromPlaylist = func(pid int64, songs ...int64) error { calls <- del{pid, songs[0]}; return nil }
-	defer func() { removeFromPlaylist = netease.RemoveFromPlaylist }()
+	removeFromPlaylist = func(_ *netease.AccountWrites, pid int64, songs ...int64) error {
+		calls <- del{pid, songs[0]}
+		return nil
+	}
+	defer func() { removeFromPlaylist = (*netease.AccountWrites).RemoveFromPlaylist }()
 
 	a := editTestApp()
 	// Playing the id: the queue keeps the song.
@@ -124,11 +130,11 @@ func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 // named.
 func TestCreatePlaylist(t *testing.T) {
 	names := make(chan string, 1)
-	createPlaylist = func(name string) (*netease.Playlist, error) {
+	createPlaylist = func(_ *netease.AccountWrites, name string) (*netease.Playlist, error) {
 		names <- name
 		return &netease.Playlist{ID: 12, Name: name}, nil
 	}
-	defer func() { createPlaylist = netease.CreatePlaylist }()
+	defer func() { createPlaylist = (*netease.AccountWrites).CreatePlaylist }()
 
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -172,8 +178,8 @@ func TestRenamePlaylist(t *testing.T) {
 		name string
 	}
 	calls := make(chan rename, 1)
-	renamePlaylist = func(id int64, name string) error { calls <- rename{id, name}; return nil }
-	defer func() { renamePlaylist = netease.RenamePlaylist }()
+	renamePlaylist = func(_ *netease.AccountWrites, id int64, name string) error { calls <- rename{id, name}; return nil }
+	defer func() { renamePlaylist = (*netease.AccountWrites).RenamePlaylist }()
 
 	a := editTestApp()
 	a.route = route{page: pageHome}
@@ -222,8 +228,8 @@ func TestNoRenamingLikedSongs(t *testing.T) {
 // and goes back to the page before, with no way forward to it.
 func TestDeletePlaylist(t *testing.T) {
 	ids := make(chan int64, 1)
-	deletePlaylist = func(id int64) error { ids <- id; return nil }
-	defer func() { deletePlaylist = netease.DeletePlaylist }()
+	deletePlaylist = func(_ *netease.AccountWrites, id int64) error { ids <- id; return nil }
+	defer func() { deletePlaylist = (*netease.AccountWrites).DeletePlaylist }()
 
 	a := editTestApp()
 	a.homeLoading = true
@@ -262,8 +268,8 @@ func TestDeletePlaylist(t *testing.T) {
 
 // Cancelling the confirmation deletes nothing.
 func TestCancelDeletingPlaylist(t *testing.T) {
-	deletePlaylist = func(int64) error { t.Error("deleted the playlist"); return nil }
-	defer func() { deletePlaylist = netease.DeletePlaylist }()
+	deletePlaylist = func(*netease.AccountWrites, int64) error { t.Error("deleted the playlist"); return nil }
+	defer func() { deletePlaylist = (*netease.AccountWrites).DeletePlaylist }()
 
 	a := editTestApp()
 	a.route = route{page: pageHome}

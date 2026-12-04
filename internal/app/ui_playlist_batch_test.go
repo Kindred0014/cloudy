@@ -264,7 +264,7 @@ func TestPlaylistBatchLikes(t *testing.T) {
 	oldPause, oldLike := batchLikePause, likeSong
 	batchLikePause = 0
 	calls := make(chan int64, 4)
-	likeSong = func(id int64, like bool) error { calls <- id; return nil }
+	likeSong = func(_ *netease.AccountWrites, id int64, like bool) error { calls <- id; return nil }
 	defer func() {
 		batchLikePause, likeSong = oldPause, oldLike
 	}()
@@ -330,7 +330,7 @@ func TestPlaylistBatchUnlike(t *testing.T) {
 	oldPause, oldLike := batchLikePause, likeSong
 	batchLikePause = 0
 	calls := make(chan bool, 2)
-	likeSong = func(id int64, like bool) error { calls <- like; return nil }
+	likeSong = func(_ *netease.AccountWrites, id int64, like bool) error { calls <- like; return nil }
 	defer func() { batchLikePause, likeSong = oldPause, oldLike }()
 	a.unlikeAll([]netease.Track{{ID: 1}, {ID: 2}, {ID: 3}})
 	for i := 0; i < 2; i++ {

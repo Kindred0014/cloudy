@@ -15,7 +15,7 @@ import (
 // These like or unlike a song or an episode with NetEase, and ask which
 // episodes the listener likes; tests replace them.
 var (
-	likeSong      = netease.Like
+	likeSong      = (*netease.AccountWrites).Like
 	likeProgram   = netease.LikeProgram
 	programsLiked = netease.ProgramsLiked
 )

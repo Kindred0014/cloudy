@@ -51,6 +51,9 @@ func (a *app) boot() {
 // and what it still sends stops.
 func (a *app) nextLogin() {
 	a.accountGen++
+	a.accountWrites.Cancel()
+	a.accountWrites = nil
+	a.naming, a.deleting = nameDialog{}, deleteDialog{}
 	if a.loginDone != nil {
 		close(a.loginDone)
 		a.loginDone = nil
@@ -79,6 +82,9 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.trackLayout = trackRowLayout{}
 	a.cancelRadioStart()
 	a.profile = prof
+	if prof != nil {
+		a.accountWrites = netease.CaptureAccountWrites()
+	}
 	a.togetherSignedIn(prof)
 	a.mineSidebar = mineSidebar{}
 	a.loadMemberships(prof)
@@ -202,6 +208,7 @@ func (a *app) closeLoginSoon(gen int) {
 
 func (a *app) signOut() {
 	a.login.gen++
+	a.accountWrites.Cancel()
 	// First, so that what signedIn(nil) loads is nobody's.
 	netease.Logout()
 	a.signedIn(nil)

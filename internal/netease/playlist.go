@@ -17,6 +17,10 @@ var ErrInPlaylist = errors.New("the song is in the playlist already")
 // CreatePlaylist makes a playlist named name for the listener, and returns
 // it, empty.
 func CreatePlaylist(name string) (*Playlist, error) {
+	return createPlaylistWith(eapiPost, name)
+}
+
+func createPlaylistWith(post accountPost, name string) (*Playlist, error) {
 	var res struct {
 		Code     int      `json:"code"`
 		Message  string   `json:"message"`
@@ -24,7 +28,7 @@ func CreatePlaylist(name string) (*Playlist, error) {
 		Playlist Playlist `json:"playlist"`
 	}
 	data := map[string]any{"name": name, "privacy": "0", "type": "NORMAL"}
-	if err := eapiPost("/api/playlist/create", data, &res); err != nil {
+	if err := post("/api/playlist/create", data, &res); err != nil {
 		return nil, err
 	}
 	if res.Code != 200 {
@@ -42,12 +46,16 @@ func CreatePlaylist(name string) (*Playlist, error) {
 
 // RenamePlaylist names the listener's playlist id name.
 func RenamePlaylist(id int64, name string) error {
+	return renamePlaylistWith(eapiPost, id, name)
+}
+
+func renamePlaylistWith(post accountPost, id int64, name string) error {
 	var res struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
 	data := map[string]any{"id": strconv.FormatInt(id, 10), "name": name}
-	if err := eapiPost("/api/playlist/update/name", data, &res); err != nil {
+	if err := post("/api/playlist/update/name", data, &res); err != nil {
 		return err
 	}
 	if res.Code != 200 {
@@ -57,18 +65,26 @@ func RenamePlaylist(id int64, name string) error {
 }
 
 // AddToPlaylist adds songs to the listener's playlist pid, at its top.
-func AddToPlaylist(pid int64, songs ...int64) error { return manipulate("add", pid, songs) }
+func AddToPlaylist(pid int64, songs ...int64) error {
+	return manipulate(weapiPost, "add", pid, songs)
+}
 
 // RemoveFromPlaylist takes songs out of the listener's playlist pid.
-func RemoveFromPlaylist(pid int64, songs ...int64) error { return manipulate("del", pid, songs) }
+func RemoveFromPlaylist(pid int64, songs ...int64) error {
+	return manipulate(weapiPost, "del", pid, songs)
+}
 
-func manipulate(op string, pid int64, songs []int64) error {
+func manipulate(post accountPost, op string, pid int64, songs []int64) error {
 	playlistEdits.Lock()
 	defer playlistEdits.Unlock()
-	return manipulateLocked(op, pid, songs)
+	return manipulateLockedWith(post, op, pid, songs)
 }
 
 func manipulateLocked(op string, pid int64, songs []int64) error {
+	return manipulateLockedWith(weapiPost, op, pid, songs)
+}
+
+func manipulateLockedWith(post accountPost, op string, pid int64, songs []int64) error {
 	var res struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
@@ -76,7 +92,7 @@ func manipulateLocked(op string, pid int64, songs []int64) error {
 	send := func(ids []int64) error {
 		b, _ := json.Marshal(ids)
 		data := map[string]any{"op": op, "pid": strconv.FormatInt(pid, 10), "trackIds": string(b), "imme": "true"}
-		return weapiPost("/api/playlist/manipulate/tracks", data, &res)
+		return post("/api/playlist/manipulate/tracks", data, &res)
 	}
 	if err := send(songs); err != nil {
 		return err
@@ -100,11 +116,15 @@ func manipulateLocked(op string, pid int64, songs []int64) error {
 
 // DeletePlaylist deletes the listener's playlist id, for good.
 func DeletePlaylist(id int64) error {
+	return deletePlaylistWith(eapiPost, id)
+}
+
+func deletePlaylistWith(post accountPost, id int64) error {
 	var res struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	if err := eapiPost("/api/playlist/remove", map[string]any{"ids": fmt.Sprintf("[%d]", id)}, &res); err != nil {
+	if err := post("/api/playlist/remove", map[string]any{"ids": fmt.Sprintf("[%d]", id)}, &res); err != nil {
 		return err
 	}
 	if res.Code != 200 {

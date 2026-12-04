@@ -457,6 +457,10 @@ func likeRequest(id int64, like bool) (path string, data map[string]any) {
 // A refusal is a *RefusedError, with NetEase's reason when it gives one: the
 // liked songs full (#234), or a song of the cloud drive it won't take (#183).
 func Like(id int64, like bool) error {
+	return likeWith(weapiPost, id, like)
+}
+
+func likeWith(post accountPost, id int64, like bool) error {
 	var res struct {
 		Code    int    `json:"code"`
 		Msg     string `json:"msg"`
@@ -466,7 +470,7 @@ func Like(id int64, like bool) error {
 	playlistEdits.Lock()
 	defer playlistEdits.Unlock()
 	path, data := likeRequest(id, like)
-	if err := weapiPost(path, data, &res); err != nil {
+	if err := post(path, data, &res); err != nil {
 		return err
 	}
 	msg := cmp.Or(res.Msg, res.Message)

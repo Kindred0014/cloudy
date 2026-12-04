@@ -1,6 +1,7 @@
 package netease
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,8 +19,19 @@ import (
 // the listener's session, and decodes the JSON it answers into out, whichever
 // code that has.
 func weapiPost(path string, data map[string]any, out any) error {
+	return weapiSend(context.Background(), httpClient, nil, path, data, out)
+}
+
+func weapiSend(ctx context.Context, client *http.Client, cookies []*http.Cookie, path string, data map[string]any, out any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	session := cookies
+	if session == nil {
+		session = client.Jar.Cookies(siteURL)
+	}
 	csrf := ""
-	for _, c := range httpClient.Jar.Cookies(siteURL) {
+	for _, c := range session {
 		if c.Name == "__csrf" {
 			csrf = c.Value
 		}
@@ -30,7 +42,7 @@ func weapiPost(path string, data map[string]any, out any) error {
 		return err
 	}
 	u := apiBase + "/weapi/" + strings.TrimPrefix(path, "/api/") + "?" + url.Values{"csrf_token": {csrf}}.Encode()
-	req, err := http.NewRequest("POST", u, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, "POST", u, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -38,8 +50,11 @@ func weapiPost(path string, data map[string]any, out any) error {
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Referer", apiBase+"/")
 	req.Header.Set("Origin", apiBase)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
 	start := time.Now()
-	res, err := httpClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		diagReply("WEAPI", path, start, nil, nil, err)
 		return err
