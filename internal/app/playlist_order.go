@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -140,7 +141,11 @@ func (a *app) moveAnswered(pid int64, e *orderEdit, order []int64, err error) {
 			pl.Tracks = inOrderOf(pl.Tracks, e.before)
 			a.orderRevision++
 		}
-		a.toast = "调整顺序失败，已恢复原来的顺序"
+		if errors.Is(err, netease.ErrPlaylistOrderConflict) {
+			a.toast = "歌单歌曲已变化，正在重新加载"
+		} else {
+			a.toast = "调整顺序失败，已恢复原来的顺序"
+		}
 		a.reloadOrder(pid)
 		return
 	}

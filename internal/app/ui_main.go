@@ -937,6 +937,10 @@ func (a *app) askPlaylist(id int64) {
 			if gen == a.accountGen && a.playlists[id] != nil && (order != a.orderRevision || a.orderEdits[id] != nil) {
 				// Songs moved meanwhile: what came may be from before.
 				delete(a.loadingPl, id)
+				if a.orderEdits[id] == nil && a.playlistAt[id].IsZero() {
+					// An order refresh was requested while this load was on its way.
+					a.askPlaylist(id)
+				}
 				a.playWanted(id)
 				return
 			}

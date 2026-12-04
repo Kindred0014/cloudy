@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -24,6 +25,9 @@ var playlistEdits sync.Mutex
 // ErrPlaylistOrder is what moving songs gives when the playlist did not come
 // to be in that order.
 var ErrPlaylistOrder = errors.New("netease: the playlist is not in the order asked for")
+
+// ErrPlaylistOrderConflict means the playlist's songs changed during a move.
+var ErrPlaylistOrderConflict = errors.New("netease: playlist membership changed while ordering")
 
 // The places songs may move to, besides before a song: AtTop and AtEnd.
 const (
@@ -49,7 +53,6 @@ var (
 		}
 		return nil
 	}
-	addBack = func(pid int64, ids []int64) error { return manipulateLocked("add", pid, ids) }
 	// orderWait is how long NetEase has to show an order, between looks.
 	orderWait = 700 * time.Millisecond
 )
@@ -78,7 +81,7 @@ func trackIDs(pid int64) ([]int64, error) {
 
 // MovePlaylistSongs moves songs of the listener's playlist pid, in their
 // order, to before the song before, or to AtTop or AtEnd. It returns the
-// order the playlist has then. Songs it has not any more are left out.
+// order the playlist has then, or a conflict if its membership changed.
 func MovePlaylistSongs(pid int64, songs []int64, before int64) ([]int64, error) {
 	playlistEdits.Lock()
 	defer playlistEdits.Unlock()
@@ -86,29 +89,51 @@ func MovePlaylistSongs(pid int64, songs []int64, before int64) ([]int64, error) 
 	if err != nil {
 		return nil, err
 	}
+	members := make(map[int64]int, len(had))
+	for _, id := range had {
+		members[id]++
+	}
+	for _, id := range songs {
+		if members[id] == 0 {
+			return nil, ErrPlaylistOrderConflict
+		}
+	}
 	want, ok := MoveIDs(had, songs, before)
 	if !ok {
-		return nil, fmt.Errorf("netease: the playlist changed meanwhile")
+		return nil, ErrPlaylistOrderConflict
 	}
 	if slices.Equal(want, had) {
 		return had, nil
 	}
-	if err := sendOrder(pid, want); err != nil {
-		return nil, err
+	sendErr := sendOrder(pid, want)
+	if sendErr != nil {
+		var timeout net.Error
+		if !errors.As(sendErr, &timeout) || !timeout.Timeout() {
+			return nil, sendErr
+		}
 	}
-	var got []int64
-	for range 4 {
-		if got, err = askTrackIDs(pid); err == nil && slices.Equal(got, want) {
+	// A timed-out write may have reached NetEase. Only read it back.
+	for read := range 4 {
+		if read > 0 {
+			time.Sleep(orderWait)
+		}
+		var got []int64
+		got, err = askTrackIDs(pid)
+		if err != nil {
+			continue
+		}
+		if slices.Equal(got, want) {
 			return got, nil
 		}
-		time.Sleep(orderWait)
+		if !samePlaylistMembers(got, members, len(had)) {
+			return nil, ErrPlaylistOrderConflict
+		}
+	}
+	if sendErr != nil {
+		return nil, sendErr
 	}
 	if err != nil {
 		return nil, err
-	}
-	// Moving songs must lose none: those gone are added again.
-	if lost := without(want, got); len(lost) > 0 {
-		return nil, errors.Join(ErrPlaylistOrder, addBack(pid, lost))
 	}
 	return nil, ErrPlaylistOrder
 }
@@ -143,11 +168,17 @@ func MoveIDs(ids, moving []int64, before int64) ([]int64, bool) {
 	return slices.Insert(rest, at, put...), true
 }
 
-// without is those of ids not in have.
-func without(ids, have []int64) []int64 {
-	in := make(map[int64]bool, len(have))
-	for _, id := range have {
-		in[id] = true
+// samePlaylistMembers compares the songs of two orders, including any repetitions.
+func samePlaylistMembers(ids []int64, members map[int64]int, size int) bool {
+	if len(ids) != size {
+		return false
 	}
-	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return in[id] })
+	seen := make(map[int64]int, len(ids))
+	for _, id := range ids {
+		seen[id]++
+		if seen[id] > members[id] {
+			return false
+		}
+	}
+	return true
 }

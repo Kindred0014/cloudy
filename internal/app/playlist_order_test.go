@@ -291,6 +291,38 @@ func TestMoveRefused(t *testing.T) {
 	}
 }
 
+// A membership conflict drops pending moves and refreshes from the server's current songs.
+func TestOrderConflictRefreshesPlaylist(t *testing.T) {
+	a := editTestApp()
+	backend := &netease.Playlist{ID: 10, Tracks: []netease.Track{{ID: 3}, {ID: 2}}}
+	fetched := make(chan *netease.Playlist, 1)
+	oldFetch := fetchPlaylist
+	fetchPlaylist = func(id int64) (*netease.Playlist, error) {
+		if id == backend.ID {
+			fetched <- backend
+		}
+		return backend, nil
+	}
+	t.Cleanup(func() { fetchPlaylist = oldFetch })
+
+	e := &orderEdit{moves: []orderMove{{songs: []int64{3}}, {songs: []int64{2}}}}
+	a.orderEdits = map[int64]*orderEdit{10: e}
+	a.moveAnswered(10, e, nil, netease.ErrPlaylistOrderConflict)
+	if a.orderEdits[10] != nil || !a.loadingPl[10] || a.toast != "歌单歌曲已变化，正在重新加载" {
+		t.Fatalf("edit %+v, loading %v, toast %q", a.orderEdits[10], a.loadingPl[10], a.toast)
+	}
+	// Without a window the test app leaves delivery of the reply to the test.
+	select {
+	case pl := <-fetched:
+		a.playlistAnswered(a.accountGen, 10, pl, nil)
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not fetch the playlist after the conflict")
+	}
+	if got := listed(a); !slices.Equal(got, []int64{3, 2}) {
+		t.Fatalf("kept deleted songs after refresh: %v", got)
+	}
+}
+
 // Changed elsewhere meanwhile, the playlist is asked for again.
 func TestMoveInAChangedPlaylist(t *testing.T) {
 	a, calls, answers := orderTestApp(t)
