@@ -111,6 +111,14 @@ func (a *app) deskTick() {
 			a.applyDeskLyrics()
 		}
 	}
+	if !s.DeskDown && w.IsVisible() && a.deskFly.win == nil {
+		// Left on the taskbar, over it, as it comes over them (#360): the
+		// unlock button first, for the lyrics to go under it.
+		if u := a.desk.unlockWin; u != nil && u.IsVisible() {
+			keepOverTaskbar(u.NativeHandle())
+		}
+		keepOverTaskbar(w.NativeHandle())
+	}
 	if !w.IsVisible() || !s.DeskLock || a.deskFly.win != nil {
 		a.desk.near = false
 		a.showDeskUnlock(false)
