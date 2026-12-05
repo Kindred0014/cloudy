@@ -491,6 +491,8 @@ func Run() error {
 		moveOldData()
 		copyFormerData()
 	}
+	// After the lock, and in the data directory where it stays.
+	startCrashLog()
 	mygo.App.SetLanguages(appLanguage)
 	// An isolated profile too, where only its own copy would update and
 	// only when asked (UpdateChecks is off below).
