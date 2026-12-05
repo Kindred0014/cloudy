@@ -98,6 +98,9 @@ type menuAction struct {
 	danger bool // it deletes: red under the pointer
 	do     func()
 	sub    [][]menuAction
+	// key tells the row apart from others of the same label, as two of the
+	// listener's playlists of one name (#365); nil, its label does.
+	key any
 }
 
 // paneMenu is the menu open, one at a time, in a pane of its own over all:
@@ -447,11 +450,20 @@ func (a *app) menuSearch(c *ui.Context, ink paneInk) {
 // menuGroups lists groups in the menu, a line between them; icons says that
 // rows of its page have icons, as the one back from a list has.
 func (a *app) menuGroups(c *ui.Context, groups [][]menuAction, icons bool, ink paneInk) {
+	// Rows of one label and no key of their own are told apart by how
+	// many came before: with one key, they would be one row to the pointer.
+	seen := map[string]int{}
 	for i, group := range groups {
 		if i > 0 {
 			menuLine(c.Key(i), ink)
 		}
 		for _, act := range group {
+			if act.key == nil {
+				if n := seen[act.label]; n > 0 {
+					act.key = menuRepeat{act.label, n}
+				}
+				seen[act.label]++
+			}
 			if row := a.menuRow(c, act, act.sub != nil, icons, ink); row.Clicked() {
 				if act.locked != "" {
 					a.toast = act.locked
@@ -468,6 +480,15 @@ func (a *app) menuGroups(c *ui.Context, groups [][]menuAction, icons bool, ink p
 		}
 	}
 }
+
+// menuRepeat keys the nth row of a label another row of the menu has.
+type menuRepeat struct {
+	label string
+	n     int
+}
+
+// menuPlaylist keys a row that names the listener's playlist of that ID.
+type menuPlaylist int64
 
 // menuHasIcons reports whether rows of groups have icons: those that have
 // none keep the room of one then, for all the words to start in one line.
@@ -487,7 +508,11 @@ func menuHasIcons(groups [][]menuAction) bool {
 // lighter under the pointer; opens says that it opens more, icons that rows
 // of the menu have icons.
 func (a *app) menuRow(c *ui.Context, act menuAction, opens, icons bool, ink paneInk) ui.Element {
-	b := ui.ButtonBase(c.Key(act.label)).Role(ui.RoleMenuItem).Label(act.label).Height(38).PaddingX(10).Gap(11).Radius(14).
+	var key any = act.label
+	if act.key != nil {
+		key = act.key
+	}
+	b := ui.ButtonBase(c.Key(key)).Role(ui.RoleMenuItem).Label(act.label).Height(38).PaddingX(10).Gap(11).Radius(14).
 		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
 	bg := ui.Transparent
 	switch {

@@ -769,7 +769,7 @@ func (a *app) weekRanks(c *ui.Context, r *weekReport, tracks []netease.Track) {
 			ui.Grid(c).Columns(4).GapX(12).GapY(12).Children(func() {
 				for i := range min(4, len(r.albums)) {
 					al := r.albums[i]
-					b := ui.ButtonBase(c.Key(al.Name)).Column().Gap(6).MinWidth(0).Label(al.Name)
+					b := ui.ButtonBase(c.Key(i)).Column().Gap(6).MinWidth(0).Label(al.Name)
 					up := b.AnimateTo("up", b2f(b.Hovered()), ui.Snappy)
 					b.Children(func() {
 						ui.Box(c).FillWidth().AspectRatio(1).Radius(14).ClipY().Translate(0, -2*up).Shadow(0, 6, 14, -6, p.cardShade).Children(func() {
@@ -787,11 +787,18 @@ func (a *app) weekRanks(c *ui.Context, r *weekReport, tracks []netease.Track) {
 	})
 }
 
+// nameStatKey keys a row of nameStat.
+type nameStatKey struct {
+	id   int64
+	name string
+}
+
 // weekNameRow is a singer: a cover of theirs, round, their name, their
 // songs, and their plays; clicked, open.
 func (a *app) weekNameRow(c *ui.Context, n *nameStat, open func()) {
 	p := a.pal
-	b := ui.ButtonBase(c.Key(n.Name)).Row().Gap(12).AlignItems(ui.Center).Padding(3).Radius(8).Label(n.Name)
+	// By ID and name: two singers may share a name, or have no ID.
+	b := ui.ButtonBase(c.Key(nameStatKey{n.ID, n.Name})).Row().Gap(12).AlignItems(ui.Center).Padding(3).Radius(8).Label(n.Name)
 	if b.Hovered() {
 		b.Background(p.hover)
 	}
