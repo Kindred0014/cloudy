@@ -267,7 +267,10 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 		}
 		key := downloadPathKey(path)
 		it, ok := byPath[key]
-		if ok && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) {
+		info, statErr := os.Stat(path)
+		// Another app wrote its tags since it was read: read again (#347).
+		changed := ok && statErr == nil && !it.ModTime.IsZero() && !it.ModTime.Equal(info.ModTime())
+		if ok && !changed && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) && it.Grouped {
 			// The index says all there is: the file need not be read.
 			seen[key] = true
 			it.Path = path
@@ -277,21 +280,30 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 				continue
 			}
 			seen[key] = true
-			if !ok {
-				it = download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Numbered: true, Keyed: true}
+			switch {
+			case !ok || changed && it.Level == "":
+				// A file of the listener's, or one whose tags they changed:
+				// what its tags say now. Found on NetEase before, it is
+				// found again, by them (fixDownloads).
+				was := it
+				it = download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Numbered: true, Keyed: true, Grouped: true}
+				it.Size, it.At = was.Size, was.At
 				// Downloaded by Cloudy, it says which song it is.
 				it.Tagged = s.NeteaseID > 0
-			} else {
+			default:
 				it.Path = path
 				it.Track = downloadDetails(it.Track, *s)
 				if it.Track.ID <= 0 && s.NeteaseID > 0 {
 					// NetEase's own app says which song it is.
 					it.Track.ID = s.NeteaseID
 				}
-				it.Numbered, it.Keyed = true, true
+				it.Numbered, it.Keyed, it.Grouped = true, true, true
+			}
+			if statErr == nil {
+				it.ModTime = info.ModTime()
 			}
 		}
-		if info, err := os.Stat(path); err == nil {
+		if statErr == nil {
 			if it.Size == 0 {
 				it.Size = info.Size()
 			}
@@ -338,6 +350,9 @@ func downloadDetails(tr netease.Track, s local.Song) netease.Track {
 	}
 	if tr.Album.Name == "" {
 		tr.Album.Name = s.Album
+	}
+	if tr.Album.TagArtist == "" {
+		tr.Album.TagArtist = s.AlbumArtist
 	}
 	if tr.Duration <= 0 {
 		tr.Duration = s.Duration.Milliseconds()
@@ -679,6 +694,7 @@ func downloadFileTrack(s local.Song, artDir string) netease.Track {
 	if tr.Album.Name == "" {
 		tr.Album.Name = "未知专辑"
 	}
+	tr.Album.TagArtist = s.AlbumArtist
 	if cover := downloadCover(s, artDir); cover != "" {
 		tr.Album.PicURL = cover
 	}

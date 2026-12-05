@@ -40,6 +40,9 @@ type Album struct {
 	// Mark is NetEase's flags of the album; markExplicit among them. The
 	// lists of an artist's albums carry it, an album's own page often 0.
 	Mark int64 `json:"mark,omitempty"`
+	// TagArtist is the album artist a file's tags name (TPE2, ALBUMARTIST),
+	// for files only: it keeps an album of songs with guests one (#347).
+	TagArtist string `json:"tagArtist,omitempty"`
 }
 
 // markExplicit is the flag of mark NetEase sets on a song, or an album, of
