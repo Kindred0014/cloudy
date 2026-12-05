@@ -1344,6 +1344,21 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			}
 		})
 	})
+	// Only on macOS, the one with a notch player (#375): its greeting turns
+	// it on, and here it is turned off.
+	if a.notch != nil {
+		k.group("刘海播放器", func() {
+			k.row("显示刘海播放器", "像灵动岛一样，指针在屏幕顶部的刘海处停一下，展开迷你播放器", func() {
+				k.toggle("notch", "显示刘海播放器", &s.Notch, false, nil)
+			})
+			k.sub("播放时显示封面和波形", "显示在刘海两侧，可能遮挡刘海旁的菜单栏图标", s.Notch, func() {
+				k.toggle("notch-activity", "播放时显示封面和波形", &s.NotchActivity, false, nil)
+			})
+			k.sub("在没有刘海的屏幕上常驻", "关闭时，把指针推到屏幕顶部中央才会出现，不遮挡菜单栏", s.Notch, func() {
+				k.toggle("notch-virtual", "在没有刘海的屏幕上常驻", &s.NotchVirtual, false, nil)
+			})
+		})
+	}
 	k.group("任务栏与系统媒体", func() {
 		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
 			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
