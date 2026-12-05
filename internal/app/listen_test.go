@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,58 @@ func TestListenKeepsPlays(t *testing.T) {
 	a.profile = &netease.Profile{UserID: 43}
 	if l := a.ledger(); l.uid != 43 || len(l.plays) != 0 {
 		t.Fatalf("account 43: %+v", l.plays)
+	}
+}
+
+// Two copies of Cloudy on the same data each wrote the week from what they
+// had read at start, and each write took the other's plays off the disk.
+// What the file holds that the ledger has not now comes into it before the
+// write, and ledger.log tells of it.
+func TestListenKeepsAnotherCopysPlays(t *testing.T) {
+	dir := t.TempDir()
+	old := listenDir
+	listenDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { listenDir = old })
+	mon := time.Date(2026, 11, 30, 0, 0, 0, 0, beijing)
+	a := newTestApp()
+	a.profile = &netease.Profile{UserID: 42}
+	first := playAt(song(1, "one"), mon.Add(time.Hour), 200, "")
+	a.keepPlay(first)
+	week := filepath.Join(dir, "42", weekFile(mon))
+	waitFor := func(want []listenEntry) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			plays, _ := readLedger(42)
+			if reflect.DeepEqual(plays, want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("on disk %v, want %v", plays, want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor([]listenEntry{first})
+	// The other copy, on the same disk, keeps a play of its own.
+	theirs := playAt(song(2, "two"), mon.Add(2*time.Hour), 6*3600, "android")
+	b, _ := json.Marshal([]listenEntry{first, theirs})
+	if err := writeFileAtomic(week, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mine := playAt(song(3, "three"), mon.Add(3*time.Hour), 180, "")
+	a.keepPlay(mine)
+	want := []listenEntry{first, theirs, mine}
+	if !reflect.DeepEqual(a.listen.plays, want) {
+		t.Fatalf("ledger %v, want %v", a.listen.plays, want)
+	}
+	waitFor(want)
+	if r := a.report(mon); r.secs != 200+6*3600+180 {
+		t.Fatalf("week %d s", r.secs)
+	}
+	note, err := os.ReadFile(filepath.Join(dir, "42", "ledger.log"))
+	if err != nil || !strings.Contains(string(note), "load (account was 0)") || !strings.Contains(string(note), "held 1 plays the ledger had not") || !strings.Contains(string(note), "week 11-30: 3 plays") {
+		t.Fatalf("ledger.log %q, %v", note, err)
 	}
 }
 
