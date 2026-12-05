@@ -16,18 +16,17 @@ import (
 // A smart transition goes from one song to the next by how the one ends and
 // the other begins, as measured of their sound, rather than over a length
 // set for all of them: it leaves out the silence files end and begin with,
-// fades as long as the song dies away, and joins songs that end and begin
-// hard with hardly a fade. A song's end is measured from a second decoder of
-// its download, once that is whole; the next song's beginning as it
-// preloads. Unmeasured, songs fade for plainFade.
+// and joins them in one of four ways, as automix.go chooses: cut on a beat,
+// the low end handed over, riding a dying tail, or an even fade. A song's
+// end is measured from a second decoder of its download, once that is
+// whole; the next song's beginning as it preloads. Unmeasured, songs fade
+// for plainFade.
 
 const (
 	// plainFade is how long songs fade into each other where one's end
 	// could not be measured.
 	plainFade = 3 * time.Second
-	// A transition overlaps the songs no longer than mostOverlap, and those
-	// that join hard for hardOverlap.
-	mostOverlap = 8 * time.Second
+	// Songs that join hard overlap for hardOverlap.
 	hardOverlap = 200 * time.Millisecond
 	// endWindow is how much of a song's end is measured, and startWindow of
 	// the next one's start.
@@ -341,49 +340,120 @@ func (n *preload) begins() (songStart, bool) {
 }
 
 // A transition is how one song goes into the next: from at on, the one
-// fades out over out, and the next, from skip into it, in over in.
+// fades out over out, and the next, from skip into it, in over in; shaped
+// as shape says.
 type transition struct {
 	at, out, in, skip time.Duration
+	shape
 }
 
 // planTransition plans how a song that ends as e says goes into one that
-// begins as s says, if known. Nothing else starts before sung, the end of
-// the words. Songs that follow each other on their album are not mixed: only
-// a silence between them goes. False with nothing to do but play on to the
+// begins as s says, if known, the song playing being at now. Nothing else
+// starts before sung, the end of the words, unless the words go on to the
+// end. Songs that follow each other on their album are not mixed: only a
+// silence between them goes. False with nothing to do but play on to the
 // end.
-func planTransition(e songEnd, s songStart, known bool, sung time.Duration, album bool) (transition, bool) {
+func planTransition(e songEnd, s songStart, known bool, sung time.Duration, album bool, now time.Duration) (transition, bool) {
 	if album {
 		if e.length-e.end < time.Second {
 			return transition{}, false
 		}
-		return transition{at: e.end, out: hardOverlap, in: hardOverlap}, true
+		return transition{at: e.end, out: hardOverlap, in: hardOverlap, shape: shape{stretch: 1, why: "next on its album"}}, true
 	}
-	if !known {
-		s = songStart{rise: time.Second}
+	c := chooseStyle(e, s, known)
+	m := shape{style: c.style, key: c.key, tempo: c.tempo.rel, stretch: 1, echo: c.echo, why: c.why}
+	end := e.end
+	left := max(0, end-now)
+	bpm := e.edge.tempo()
+	var beat time.Duration
+	if bpm > 0 {
+		beat = time.Duration(60 / bpm * float64(time.Second))
 	}
-	abrupt := s.rise < 500*time.Millisecond
-	dies := e.end - e.quiet
-	// What dies away fades for as long as it does; what begins softly
-	// comes in over what is still there.
-	d := max(dies, min(s.rise, 4*time.Second))
-	if dies < 300*time.Millisecond && abrupt {
-		d = hardOverlap
-	} else {
-		d = min(max(d, time.Second), mostOverlap)
+	out, outOK := e.edge.gridNear(end)
+
+	if c.style == beatCut {
+		// On the last beat that leaves the cut's fade before the sound ends,
+		// within the last cutLead; the next starts at its sound, on it.
+		room := min(cutLead, end/4, left)
+		cut := end - cutFade
+		if outOK {
+			n := math.Floor(float64(cut-out.offset) / float64(out.period))
+			if b := out.offset + time.Duration(n*float64(out.period)); b >= end-room && b > now+cutFade {
+				cut = b
+			}
+		}
+		if cut-cutFade < now {
+			return plainEnd(e, m, s, known), true
+		}
+		t := transition{at: cut - cutFade, out: cutFade, in: cutFade, shape: m}
+		if known {
+			t.skip = min(maxTail, s.lead)
+		}
+		return t, true
 	}
-	if sung > 0 {
-		d = max(hardOverlap, min(d, e.end-sung))
+
+	// How long the join can be sure of only one voice: the song's tail
+	// after its words, where they leave room for a join at all.
+	voice := time.Duration(math.MaxInt64)
+	if sung > 0 && end-sung >= leastMix {
+		voice = end - sung
 	}
-	t := transition{at: e.end - d, out: d, in: d}
-	if abrupt {
-		// It begins at its loudest: faded in slowly, its first beat would
-		// be lost.
-		t.in = min(d, 500*time.Millisecond)
+	want := defaultOverlap
+	if beat > 0 {
+		want = phraseBeats * beat
 	}
-	if s.lead >= 500*time.Millisecond {
-		t.skip = s.lead - 150*time.Millisecond
+	want = time.Duration(float64(want) * c.scale)
+	ceiling := min(mostMix, end/4, voice, left)
+	d := quantise(min(want, ceiling), beat, ceiling)
+	if d < leastMix {
+		return plainEnd(e, m, s, known), true
+	}
+	if known {
+		m.tilt = c.tilt
+	}
+	m.stretch = c.tempo.stretch
+	m.together = together[c.style]
+	m.bands = c.style != plainBlend
+	m.sweep = c.style == bassSwap
+
+	// Flush against the last sound; from the top of its dying away where
+	// that starts sooner; never before the words end.
+	latest := end - d
+	body := max(e.quiet, end-maxTail)
+	anchor := min(latest, max(body, sung, now))
+	at := anchor
+	if outOK {
+		// On a beat, within one.
+		if b := out.snap(anchor, beat); b >= min(anchor, latest) && b <= latest {
+			at = b
+		}
+	}
+	t := transition{at: at, out: d, in: d, shape: m}
+	if known {
+		// Past the next song's silence, then on to the beat of it that lands
+		// on the next beat of the song ending, as fast as that plays.
+		floor := min(maxTail, max(0, s.lead-entryMargin))
+		in, inOK := s.edge.gridNear(floor)
+		var phase time.Duration
+		if outOK {
+			out, _ = e.edge.gridNear(at)
+			phase = time.Duration(float64(out.phase(at)) / m.stretch)
+		}
+		t.skip = alignEntry(floor, in, inOK, phase, outOK)
 	}
 	return t, true
+}
+
+// plainEnd is the join of a song that leaves no room for one: on from the
+// end of its sound, without the silence after, or the next one's before.
+func plainEnd(e songEnd, m shape, s songStart, known bool) transition {
+	m.style, m.together, m.bands, m.sweep, m.tilt, m.stretch = plainBlend, 0, false, false, [2]float64{}, 1
+	m.why += "; no room to join, so on at the end of its sound"
+	t := transition{at: max(0, e.end-hardOverlap), out: hardOverlap, in: hardOverlap, shape: m}
+	if known {
+		t.skip = min(maxTail, max(0, s.lead-entryMargin))
+	}
+	return t
 }
 
 // sungUntil is when the last of the words of lines is sung, or 0 for none:
@@ -442,7 +512,7 @@ func (p *Player) smartEnd(at int) bool {
 	if p.lyricsLoaded {
 		sung = sungUntil(p.lyrics)
 	}
-	t, ok := planTransition(e.v, start, known, sung, nextOnAlbum(p.track, &next))
+	t, ok := planTransition(e.v, start, known, sung, nextOnAlbum(p.track, &next), p.Position())
 	// Not in yet, the next starts as soon as it is, over what is left of
 	// the end.
 	if !ok || !p.due(t.at-armLead) {
