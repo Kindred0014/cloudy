@@ -86,7 +86,7 @@ func TestMeasureEnd(t *testing.T) {
 func TestStartOf(t *testing.T) {
 	read := func(level func(float64) float64) songStart {
 		t.Helper()
-		env, _, err := readEnvelope(context.Background(), &shapedDecoder{n: 800000, level: level}, startWindow)
+		env, _, err := readEnvelope(context.Background(), &shapedDecoder{n: 800000, level: level}, startWindow, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -32,7 +32,7 @@ const (
 	// endWindow is how much of a song's end is measured, and startWindow of
 	// the next one's start.
 	endWindow   = 30 * time.Second
-	startWindow = 12 * time.Second
+	startWindow = 20 * time.Second
 	// smartLead is how long before its end a song is measured and the next
 	// one loads: the window, with room to open and decode.
 	smartLead = endWindow + 15*time.Second
@@ -83,7 +83,7 @@ func (e envelope) before(db float64) (time.Duration, bool) {
 
 // readEnvelope reads dec on from where it is, for most at most, and returns
 // its envelope and how many frames there were.
-func readEnvelope(ctx context.Context, dec audio.Decoder, most time.Duration) (envelope, int64, error) {
+func readEnvelope(ctx context.Context, dec audio.Decoder, most time.Duration, m *edgeMeter) (envelope, int64, error) {
 	ch, rate := max(1, dec.Channels()), dec.SampleRate()
 	if rate <= 0 {
 		return nil, 0, io.ErrUnexpectedEOF
@@ -104,6 +104,9 @@ func readEnvelope(ctx context.Context, dec audio.Decoder, most time.Duration) (e
 			return nil, 0, err
 		}
 		k, err := dec.Read(buf)
+		if m != nil && k > 0 {
+			m.write(buf[:k-k%ch], ch)
+		}
 		for i := 0; i+ch <= k; i += ch {
 			for _, v := range buf[i : i+ch] {
 				sum += float64(v) * float64(v)
@@ -131,6 +134,13 @@ func readEnvelope(ctx context.Context, dec audio.Decoder, most time.Duration) (e
 // from its start.
 type songEnd struct {
 	quiet, end, length time.Duration
+	// Of its last seconds of sound: how loud, in dB of full scale, whether
+	// that is as loud as the song (it ends hot, cut off rather than dying
+	// away), and how fast it falls, in dB a second.
+	level float64
+	hot   bool
+	slope float64
+	edge  edge
 }
 
 // measureEnd measures the end of the song s decodes.
@@ -143,7 +153,8 @@ func measureEnd(ctx context.Context, s audio.Decoder) (songEnd, bool) {
 	if s.SetPosition(from) != nil {
 		return songEnd{}, false
 	}
-	env, n, err := readEnvelope(ctx, s, 2*endWindow)
+	m := newEdgeMeter(rate, time.Duration(float64(from)/float64(rate)*float64(time.Second)))
+	env, n, err := readEnvelope(ctx, s, 2*endWindow, m)
 	if err != nil {
 		return songEnd{}, false
 	}
@@ -156,7 +167,9 @@ func measureEnd(ctx context.Context, s audio.Decoder) (songEnd, bool) {
 	if d := at(from+n) - at(total); d > 500*time.Millisecond || d < -500*time.Millisecond {
 		return songEnd{}, false
 	}
-	return endOf(env, at(from), at(from+n))
+	e, ok := endOf(env, at(from), at(from+n))
+	e.edge = m.result()
+	return e, ok
 }
 
 // endOf is the songEnd of a song whose envelope from start on is env, its
@@ -169,13 +182,24 @@ func endOf(env envelope, start, length time.Duration) (songEnd, bool) {
 	}
 	quiet, _ := env.after(body - 20)
 	sound := min(start+end, length)
-	return songEnd{quiet: min(start+quiet, sound), end: sound, length: length}, true
+	e := songEnd{quiet: min(start+quiet, sound), end: sound, length: length}
+	// The last seconds before it falls well under its body.
+	q := int(quiet / envStep)
+	e.level = env.mean(q-int(edgeSpan/envStep), q)
+	e.hot = e.level >= body-hotDB
+	e.slope = env.slope(int(end/envStep)-int(slopeSpan/envStep), int(end/envStep))
+	return e, true
 }
 
 // A songStart is how a song begins: after lead of silence, its sound takes
 // rise to come up to its body.
 type songStart struct {
 	lead, rise time.Duration
+	// Of its first seconds of sound: how loud, and whether at once as loud
+	// as the song.
+	level float64
+	hot   bool
+	edge  edge
 }
 
 // startOf is the songStart of a song whose envelope from its start is env.
@@ -186,7 +210,55 @@ func startOf(env envelope) (songStart, bool) {
 		return songStart{}, false
 	}
 	up, _ := env.before(body - 10)
-	return songStart{lead: lead, rise: max(0, up-lead)}, true
+	s := songStart{lead: lead, rise: max(0, up-lead)}
+	l := int(lead / envStep)
+	s.level = env.mean(l, l+int(edgeSpan/envStep))
+	s.hot = s.rise <= hotRise && env.mean(l, l+int(time.Second/envStep)) >= body-hotDB
+	return s, true
+}
+
+// How long the edges' level is measured over, how long the end's fall,
+// how near the song's body an edge is hot, and how soon a hot start rises.
+const (
+	edgeSpan  = 4 * time.Second
+	slopeSpan = 8 * time.Second
+	hotDB     = 4.0
+	hotRise   = 150 * time.Millisecond
+)
+
+// mean is the level of steps from to to, as a mean of power, in dB; -inf
+// with none.
+func (e envelope) mean(from, to int) float64 {
+	from, to = max(from, 0), min(to, len(e))
+	if to <= from {
+		return math.Inf(-1)
+	}
+	var p float64
+	for _, v := range e[from:to] {
+		p += math.Pow(10, v/10)
+	}
+	return 10 * math.Log10(p/float64(to-from)+1e-12)
+}
+
+// slope is how fast the level of steps from to to rises, in dB a second, as
+// the least-squares line through them: falling, it is negative.
+func (e envelope) slope(from, to int) float64 {
+	from, to = max(from, 0), min(to, len(e))
+	n := float64(to - from)
+	if n < 2 {
+		return 0
+	}
+	var sx, sy, sxx, sxy float64
+	for i, v := range e[from:to] {
+		x := float64(i) * envStep.Seconds()
+		v = max(v, silentDB)
+		sx, sy, sxx, sxy = sx+x, sy+v, sxx+x*x, sxy+x*v
+	}
+	d := n*sxx - sx*sx
+	if d == 0 {
+		return 0
+	}
+	return (n*sxy - sx*sy) / d
 }
 
 // An ending is the end of the song playing, being measured: v and ok are
@@ -251,8 +323,10 @@ func (n *preload) measureStart() {
 		return
 	}
 	defer ms.Close()
-	if env, _, err := readEnvelope(n.starting, ms, startWindow); err == nil {
+	m := newEdgeMeter(ms.SampleRate(), 0)
+	if env, _, err := readEnvelope(n.starting, ms, startWindow, m); err == nil {
 		n.start, n.startOK = startOf(env)
+		n.start.edge = m.result()
 	}
 }
 
