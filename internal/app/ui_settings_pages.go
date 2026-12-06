@@ -293,9 +293,8 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 			under := a.lyricUnder()
 			a.segmentedControl(k.c.Key("lyric-under"), &under, lyricUnderLabels, true, a.setLyricUnder)
 		})
-		k.row("逐字高亮", "唱到哪个字亮到哪个字；关闭后整行一起亮起", func() {
-			words := !s.NpWholeLines
-			k.toggle("np-words", "逐字高亮", &words, false, func() { s.NpWholeLines = !words })
+		k.row("整行亮起", "打开后当前这一行整行一起亮起；关闭时跟唱高亮，唱到哪里亮到哪里（逐字）", func() {
+			k.toggle("np-words", "整行亮起", &s.NpWholeLines, false, nil)
 		})
 		k.row("其他来源逐字歌词", "网易云只有逐行歌词时，从 AMLL 歌词库或酷狗找逐字歌词", func() {
 			k.toggle("more-words", "其他来源逐字歌词", &s.MoreWords, false, func() { moreWordsOn.Store(s.MoreWords) })
@@ -344,8 +343,9 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 		k.sub("锁定", "鼠标穿过歌词，不挡住下面的内容", s.DeskLyrics, func() {
 			k.toggle("desk-lock", "锁定桌面歌词", &s.DeskLock, false, a.applyDeskLyrics)
 		})
-		k.sub("逐字高亮", "", s.DeskLyrics, func() {
-			k.toggle("desk-words", "逐字高亮", &s.DeskWords, false, nil)
+		k.sub("整行亮起", "打开后当前这一句整句一起亮起；关闭时唱到哪里亮到哪里（逐字）", s.DeskLyrics, func() {
+			whole := !s.DeskWords
+			k.toggle("desk-words", "整行亮起", &whole, false, func() { s.DeskWords = !whole })
 		})
 		k.sub("竖排", "歌词竖着排列，一字一行，翻译在左侧", s.DeskLyrics, func() {
 			vertical := s.DeskVertical

@@ -1074,7 +1074,14 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				if hovered {
 					line.Background(white.Alpha(0.06))
 				}
-				scale := float32(0.94)
+				// The line sung stands up out of the rest (#354): they are
+				// drawn smaller, it at its size, 1.25 times theirs,
+				// so that it wraps where it is laid out. On the drum the
+				// drum sizes them, and they keep near it.
+				scale := float32(npLineRest)
+				if st.drumR > 0 {
+					scale = 0.94
+				}
 				if on {
 					scale = 1
 				}
@@ -1099,7 +1106,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					// fade's curve, which would lag behind it turning.
 					line.Translate(0, d.shift).Scale(d.scale, d.scale*d.squash).Opacity(d.light * edge)
 				}
-				line.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}})
+				line.AnimatePose(ui.Pose{Scale: scale}, a.npLineMotion())
 				glows := on && a.settings.NpLight && !st.quiet
 				line.Children(func() {
 					// The line fades as a pose, in frames that only paint, rather
@@ -1109,39 +1116,38 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					if st.blur {
 						text.Blur(text.AnimateTo("depth", blur, ui.Animation{Duration: 300 * time.Millisecond}))
 					}
+					var sungAt ui.Element
+					hasSung := false
 					text.Children(func() {
-						ui.Box(c.Key("sung")).Children(func() {
+						sung := ui.Box(c.Key("sung"))
+						sungAt, hasSung = sung, true
+						sung.Children(func() {
 							if len(l.Words) > 0 {
-								// The line sung lights up word by word as it is sung.
 								// Every line of words is built the same, lit or not:
 								// the line coming in turned from one text into
 								// a run per word, laid out anew, and the
 								// lyrics hitched as they moved on (a viewer, 1.3.1).
-								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4)
+								// The line sung keeps it for its room, unseen,
+								// and is painted over it lit as far as it is
+								// sung, through and across its words (跟唱高亮).
+								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing)
 								if st.center {
 									words.TextAlign(ui.Center)
 								}
 								words.Children(func() {
 									for wi, wd := range l.Words {
-										lit := float32(1)
-										if on {
-											lit = 0.38 + 0.62*wordLit(wd, pos)
-										}
-										ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(lit))
+										ui.Text(c.Key(wi), wd.Text).TextColor(white)
 									}
 								})
-								if on && pl.Playing() {
-									// Words brighten smoothly enough at 25 frames a second.
-									c.After(40 * time.Millisecond)
+								if on {
+									words.Opacity(0)
+									sung.Draw(func(p *ui.Painter, r ui.Rect) { a.paintLineSung(p, r, l, st) })
 								}
 							} else {
-								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).TextColor(white)
+								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing).TextColor(white)
 								if st.center {
 									t.TextAlign(ui.Center)
 								}
-							}
-							if glows {
-								a.lineGlow(c, l, pos, st)
 							}
 						})
 						if l.Translation != "" && a.settings.LyricTrans {
@@ -1157,6 +1163,17 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 							}
 						}
 					})
+					// The glow over the line sung, where it was laid out, outside
+					// the text: in it, the depth blur clearing as the line came on
+					// cut the glow to the text's box, a hard-edged block for the
+					// first 0.3 s of each line (test.41).
+					if glows && hasSung {
+						if sb, lb := sungAt.LayoutBounds(), line.LayoutBounds(); sb.W > 0 && sb.H > 0 {
+							ui.Box(c.Key("glow-at")).Absolute().Left(sb.X-lb.X).Top(sb.Y-lb.Y).Size(sb.W, sb.H).PassThrough().Children(func() {
+								a.lineGlow(c, l, st)
+							})
+						}
+					}
 				})
 				if line.Clicked() {
 					pl.Seek(l.At - st.shift)
@@ -1352,4 +1369,20 @@ func (a *app) queuePane(c *ui.Context) {
 		text: white, head: white.Alpha(0.5), artist: white.Alpha(0.55), time: white.Alpha(0.4),
 		on: white.Alpha(0.12), hover: white.Alpha(0.08), pill: white.Alpha(0.1), dark: a.nowPlaying,
 	}, 58, 42)
+}
+
+// npLineRest is how large Now Playing's lines are drawn beside the line
+// sung, which is at its size.
+const npLineRest = 0.8
+
+// npLineMotion is how a line grows as it is sung and shrinks back after: a
+// spring with motion full, a short ease without one lite, at once off.
+func (a *app) npLineMotion() ui.Animation {
+	switch a.motion {
+	case motionOff:
+		return ui.Animation{}
+	case motionLite:
+		return ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEase}
+	}
+	return ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}}
 }

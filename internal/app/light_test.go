@@ -125,11 +125,11 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 		{Text: "do the stars", Start: 6 * time.Second, End: 8 * time.Second},
 	}}
 	frame := func(line lyrics.Line) *image.RGBA {
-		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white}
+		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
 		tt := ui.NewTester(func(c *ui.Context) {
 			c.Root().Background(ui.RGB(0, 0, 0))
 			ui.Box(c).Absolute().Left(20).Top(20).Width(500).Height(100).Children(func() {
-				a.lineGlow(c, line, 3*time.Second, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
+				a.lineGlow(c, line, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
 			})
 		}, 600, 160)
 		return tt.Image()
@@ -153,5 +153,37 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 	}
 	if !lit {
 		t.Fatal("the word already sung did not glow")
+	}
+}
+
+// The glow is brightest where the line is sung, and fades behind it (#354).
+func TestGlowTrailsTheSinging(t *testing.T) {
+	sweepShaderAlways = true
+	defer func() { sweepShaderAlways = false }()
+	line := lyrics.Line{At: 0, End: 4 * time.Second, Text: "WWWWWWWWWWWW", Timed: true, Words: []lyrics.Word{
+		{Text: "WWWWWWWWWWWW", Start: 0, End: 4 * time.Second},
+	}}
+	a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
+	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Left(20).Top(20).Width(600).Height(100).Children(func() {
+			a.lineGlow(c, line, st)
+		})
+	}, 640, 160)
+	img := tt.Image()
+	lay := a.sweepLaid[0]
+	brightest := func(x0, x1 float32) uint8 {
+		var m uint8
+		for y := 20; y < 20+int(lay.h); y++ {
+			for x := 20 + int(x0); x < 20+int(x1); x++ {
+				m = max(m, img.RGBAAt(x, y).R)
+			}
+		}
+		return m
+	}
+	near, far := brightest(lay.w*0.6, lay.w*0.72), brightest(lay.w*0.02, lay.w*0.14)
+	if far == 0 || near <= far+8 {
+		t.Errorf("glow by the singing %d, far behind it %d; want it brighter by the singing, and some behind", near, far)
 	}
 }

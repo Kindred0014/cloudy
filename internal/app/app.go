@@ -238,18 +238,28 @@ type app struct {
 	lyricWheelAt time.Time // when it last turned, its value not kept yet
 	lyricAt      int
 	lyricTrack   int64
-	queueList    ui.ListState
-	queueAt      int             // the row of the queue pane last scrolled to, -1 while it is hidden
-	more         moreState       // what 1.2.13's additions keep (more_state.go)
-	loginKnown   *bool           // whether the app starts at login, once asked
-	sideDragging bool            // the sidebar's edge is being dragged
-	shownTracks  []netease.Track // the songs the page lists now, for choosing among them
-	recent       recentState     // the songs played on this computer
-	cloud        cloudState      // the listener's music cloud drive
-	up           uploadState     // the songs going up to the cloud drive
-	outputList   outputList      // the audio outputs, as last listed
-	comments     commentState
-	tabCount     rollState // the count on the comments' tab, as it rolls
+	// lyricClock follows where the music is as the line sung is lit, and
+	// sweepLaid are the lines lit so laid out to be, the latest first:
+	// Now Playing's and the desktop lyrics' (lyric_sweep.go); deskClock
+	// is lyricClock for the desktop lyrics, whose frames come at times
+	// of their own.
+	lyricClock lyricClock
+	sweepLaid  [4]*sweepLayout
+	deskClock  lyricClock
+	// sweepPosFixed is where the music is, for lyricNow, in tests without a player.
+	sweepPosFixed time.Duration
+	queueList     ui.ListState
+	queueAt       int             // the row of the queue pane last scrolled to, -1 while it is hidden
+	more          moreState       // what 1.2.13's additions keep (more_state.go)
+	loginKnown    *bool           // whether the app starts at login, once asked
+	sideDragging  bool            // the sidebar's edge is being dragged
+	shownTracks   []netease.Track // the songs the page lists now, for choosing among them
+	recent        recentState     // the songs played on this computer
+	cloud         cloudState      // the listener's music cloud drive
+	up            uploadState     // the songs going up to the cloud drive
+	outputList    outputList      // the audio outputs, as last listed
+	comments      commentState
+	tabCount      rollState // the count on the comments' tab, as it rolls
 
 	fmMode        int // the FM mode chosen, in fmModes
 	fmCoversState fmCoverStack
