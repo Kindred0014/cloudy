@@ -122,11 +122,22 @@ type Player struct {
 	// ends: 0 for not at all.
 	Crossfade func() time.Duration
 
+	// Smart, if set, reports whether songs go into each other by how they
+	// end and begin (transition.go), rather than as Crossfade says.
+	Smart func() bool
+
+	ending  *ending       // how the track playing ends, measured or on its way
+	endWait int           // the load whose end is looked at again in a moment (due)
+	startAt time.Duration // where in the next track loaded to start
+	roundAt time.Time     // when the track last went round without its silence
+
 	pre        *preload      // the next track, loading as this one nears its end
 	watchDone  chan struct{} // closed to stop watching the track's end
 	endFade    int           // the load whose end fades, once
 	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
+	crossNext  bool          // the next track fades in under the one before, in power
+	crossing   bool          // the track loading fades in under the one before, in power
 	tail       *tail         // the track before, fading out under this one
 
 	lyrics       []lyrics.Line
@@ -941,6 +952,10 @@ func (p *Player) stop() {
 		p.measureStop()
 		p.measureStop = nil
 	}
+	if p.ending != nil {
+		p.ending.stop()
+		p.ending = nil
+	}
 	if p.waveStop != nil {
 		// Half measured, it is measured again if asked for again.
 		p.waveStop()
@@ -999,10 +1014,15 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 	}
 	level := p.level()
 	pre := p.takePreload(at, level, from, retries)
-	crossIn := p.fadeInNext
-	p.fadeInNext = 0
+	crossIn, overlaps := p.fadeInNext, p.crossNext
+	p.fadeInNext, p.crossNext = 0, false
+	if pre != nil && from == 0 {
+		from = p.startAt
+	}
+	p.startAt = 0
 	p.stop()
 	p.retries = retries
+	p.crossing = overlaps
 	gen := p.gen
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	if pre != nil {
@@ -1155,7 +1175,8 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	if p.pending > 0 || crossIn > 0 {
 		level = 0
 	}
-	if crossIn <= 0 {
+	crossed := crossIn > 0
+	if !crossed {
 		crossIn = fadeIn
 	}
 	p.fade.attach(p.out, level)
@@ -1173,7 +1194,11 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	}
 	if p.playing {
 		p.out.Play()
-		p.fade.fade(1, crossIn, nil)
+		if crossed && p.crossing {
+			p.fade.cross(1, crossIn, nil)
+		} else {
+			p.fade.fade(1, crossIn, nil)
+		}
 	}
 	p.watchDone = make(chan struct{})
 	p.watchEnd(gen, p.out, time.Duration(float64(t.Length())/p.curSpeed), p.watchDone)

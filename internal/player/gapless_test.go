@@ -131,3 +131,48 @@ func TestCrossfadeFallbackAndSeekBack(t *testing.T) {
 		t.Fatalf("seeking back fades to %v", p.fade.to)
 	}
 }
+
+// A plain fade takes no more than a quarter of either song, and one cut
+// under leastFade is no fade.
+func TestFadeRoom(t *testing.T) {
+	s := time.Second
+	for _, c := range []struct{ d, out, in, want time.Duration }{
+		{5 * s, 240 * s, 240 * s, 5 * s},
+		{8 * s, 20 * s, 240 * s, 5 * s},
+		{8 * s, 240 * s, 12 * s, 3 * s},
+		{3 * s, 3 * s, 240 * s, 0},
+		{3 * s, 0, 0, 3 * s},
+		{500 * time.Millisecond, 240 * s, 240 * s, 0},
+	} {
+		if got := fadeRoom(c.d, c.out, c.in); got != c.want {
+			t.Errorf("fadeRoom(%v, %v, %v) = %v, want %v", c.d, c.out, c.in, got, c.want)
+		}
+	}
+}
+
+// Songs overlapping in a plain fade cross even in power, the one before
+// fading out under the next as the next fades in.
+func TestCrossfadeIsEvenInPower(t *testing.T) {
+	p, ch := gaplessPlayer(t)
+	p.Crossfade = func() time.Duration { return 3 * time.Second }
+	p.nearEnd(10 * time.Second)
+	waitPreload(t, p, ch)
+	p.nearEnd(2 * time.Second)
+	if p.tail == nil {
+		t.Fatal("no tail fading out")
+	}
+	if !p.tail.fade.power || !p.fade.power {
+		t.Fatalf("not even in power: out %v, in %v", p.tail.fade.power, p.fade.power)
+	}
+}
+
+// A song so short a fade would be most of it changes as it always did.
+func TestCrossfadeSkipsShortSongs(t *testing.T) {
+	p, _ := gaplessPlayer(t)
+	p.Crossfade = func() time.Duration { return 8 * time.Second }
+	p.queue[p.order[1]].Duration = 2500
+	p.nearEnd(time.Second)
+	if p.endFade == p.gen || p.fadeInNext != 0 {
+		t.Fatal("faded into a song too short to fade")
+	}
+}

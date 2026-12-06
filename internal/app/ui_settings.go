@@ -882,11 +882,19 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		k.row("音量均衡", "按网易云测得的响度调整音量，让每首歌听起来一样响", func() {
 			k.toggle("normalize", "音量均衡", &s.Normalize, false, func() { a.pl.SetVolume(a.volume) })
 		})
-		k.row("淡入淡出", "每首歌快结束时渐渐变轻，下一首渐渐响起，两首歌衔接在一起", func() {
-			k.toggle("crossfade", "淡入淡出", &s.Crossfade, false, nil)
+		k.row("歌曲过渡", "一首歌放完、接上下一首的方式，只对歌曲生效", func() {
+			i := s.transition()
+			if k.pickTips("transition", &i, []string{
+				"一首放完再放下一首",
+				"每首歌快结束时渐渐变轻，下一首渐渐响起",
+				"跳过歌尾和歌头的静音，按每首歌怎样结束决定过渡的长短，不盖住最后一句歌词；专辑里连着的歌不混在一起",
+			}, "关闭", "淡入淡出", "智能") {
+				s.setTransition(i)
+				a.changed()
+			}
 		})
-		if s.Crossfade {
-			k.row("淡入淡出时长", "两首歌重叠的时间", func() {
+		if s.transition() == transitionFade {
+			k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", true, func() {
 				labels := make([]string, len(crossfadeChoices))
 				chosen := ""
 				for i, n := range crossfadeChoices {

@@ -830,3 +830,8 @@ func friendsOf(convs []netease.PrivateConversation) []netease.MessageUser {
 func officialAccount(id int64) bool {
 	return id == 1 || id == 9003 || id < 10000
 }
+
+// togetherSmart reports whether songs go into each other by how they end
+// and begin: not in a room, where skipping a song's silence would put the
+// two out of step.
+func (a *app) togetherSmart() bool { return !a.together.in && a.smartTransition() }

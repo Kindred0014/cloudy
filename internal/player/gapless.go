@@ -40,6 +40,22 @@ type preload struct {
 	art      chan struct{}
 	cover    []byte
 	coverErr error
+
+	// How the song begins, measured for a smart transition into it, known
+	// once started closes; starting ends as the preload is taken or
+	// dropped.
+	started      chan struct{}
+	start        songStart
+	startOK      bool
+	starting     context.Context
+	stopStarting context.CancelFunc
+}
+
+// stopMeasure stops measuring how the song begins, if it is.
+func (n *preload) stopMeasure() {
+	if n.stopStarting != nil {
+		n.stopStarting()
+	}
 }
 
 // ready reports whether the preload's audio is in.
@@ -55,6 +71,7 @@ func (n *preload) ready() bool {
 // discard stops the preload, and closes its stream once it opened.
 func (n *preload) discard() {
 	n.cancel()
+	n.stopMeasure()
 	go func() {
 		<-n.audio
 		if n.s != nil {
@@ -68,8 +85,14 @@ func (p *Player) startPreload(at int) {
 	t := p.queue[p.order[at]]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	n := &preload{at: at, id: t.ID, track: t, level: p.level(), cancel: cancel,
-		audio: make(chan struct{}), words: startLyrics(t), art: make(chan struct{})}
+		audio: make(chan struct{}), words: startLyrics(t), art: make(chan struct{}), started: make(chan struct{})}
+	n.starting, n.stopStarting = context.WithCancel(context.Background())
 	p.pre = n
+	if p.smart() {
+		go n.measureStart()
+	} else {
+		close(n.started)
+	}
 	go func() {
 		defer close(n.audio)
 		defer cancel()
@@ -98,6 +121,7 @@ func (p *Player) takePreload(at int, level string, from time.Duration, retries i
 				return nil
 			}
 		}
+		n.stopMeasure()
 		return n
 	}
 	n.discard()
@@ -281,6 +305,9 @@ var fetchCover = func(t netease.Track) ([]byte, error) {
 // is left, until stop closes done.
 func (p *Player) watchEnd(gen int, out *audio.Player, length time.Duration, done chan struct{}) {
 	lead := preloadLead + p.crossfade()
+	if p.smart() {
+		lead = smartLead
+	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
@@ -329,7 +356,14 @@ func (p *Player) nearEnd(left time.Duration) {
 		return
 	}
 	at := p.nextPosition()
-	if at < 0 || p.repeat == RepeatOne || p.StopAfterSong || p.Again() {
+	if at < 0 || p.StopAfterSong || p.Again() {
+		return
+	}
+	smart := p.smart() && p.track.ProgramID == 0 && p.Duration() >= smartLeast
+	if p.repeat == RepeatOne {
+		if smart {
+			p.smartEnd(at)
+		}
 		return
 	}
 	next := p.queue[p.order[at]]
@@ -340,10 +374,23 @@ func (p *Player) nearEnd(left time.Duration) {
 		p.startPreload(at)
 	}
 	d := p.crossfade()
-	// Episodes play on as they are, and a track shorter than the fades
-	// does not fade.
-	if d <= 0 || p.track.ProgramID != 0 || next.ProgramID != 0 ||
-		p.Duration() < 3*d || next.Length() < 3*d {
+	if p.smart() {
+		if smart && next.ProgramID == 0 && next.Length() >= smartLeast && p.smartEnd(at) {
+			return
+		}
+		// Not measured: a plain fade, but within an album.
+		d = plainFade
+		if nextOnAlbum(p.track, &next) {
+			d = 0
+		}
+	}
+	// Episodes play on as they are. A fade takes at most a quarter of
+	// either song, so a short interlude is not half fading; one cut that
+	// short is no fade at all, and the songs change as they would.
+	if p.track.ProgramID != 0 || next.ProgramID != 0 {
+		return
+	}
+	if d = fadeRoom(d, p.Duration(), next.Length()); d <= 0 {
 		return
 	}
 	if left > d || p.endFade == p.gen {
@@ -351,13 +398,14 @@ func (p *Player) nearEnd(left time.Duration) {
 	}
 	p.endFade = p.gen
 	if n := p.pre; n.ready() && n.err == nil {
-		p.crossTo(at, d)
+		p.crossTo(at, d, d)
 		return
 	}
 	// The next is not in yet: this one fades out as it ends, the next in
 	// as it starts.
 	p.fade.fade(0, left, nil)
 	p.fadeInNext = d
+	p.crossNext = false
 }
 
 // A tail is a track faded out on its own, under the next fading in.
@@ -380,20 +428,21 @@ func (t *tail) close() {
 	})
 }
 
-// crossTo plays the track at order[at], loaded, fading in over d, while
-// the one playing fades out under it.
-func (p *Player) crossTo(at int, d time.Duration) {
+// crossTo plays the track at order[at], loaded, fading in over in, while
+// the one playing fades out under it over d.
+func (p *Player) crossTo(at int, d, in time.Duration) {
 	p.tellListened(true)
 	out, s := p.out, p.stream
 	level, gain := p.fade.detach()
 	p.out, p.stream = nil, nil
-	p.fadeInNext = d
+	p.fadeInNext = in
+	p.crossNext = true
 	p.loadAttempt(at, 0, true, 0, 1, 0)
 	t := &tail{out: out, s: s}
 	t.fade.gain = gain
 	t.fade.attach(out, level)
 	p.tail = t
-	t.fade.fade(0, d, func() {
+	t.fade.cross(0, d, func() {
 		p.post(func() {
 			if p.tail == t {
 				p.tail = nil
@@ -411,4 +460,23 @@ func (p *Player) cutTail() {
 	}
 	p.tail = nil
 	t.fade.fade(0, fadeOut, func() { p.post(t.close) })
+}
+
+// leastFade is the shortest fade worth one: under it two songs just change.
+const leastFade = 800 * time.Millisecond
+
+// fadeRoom is how long songs of lengths out and in fade into each other,
+// asked to for d: no more than a quarter of either, so a short song is not
+// half fading, and 0 where that leaves less than leastFade.
+func fadeRoom(d, out, in time.Duration) time.Duration {
+	if out > 0 {
+		d = min(d, out/4)
+	}
+	if in > 0 {
+		d = min(d, in/4)
+	}
+	if d < leastFade {
+		return 0
+	}
+	return d
 }
