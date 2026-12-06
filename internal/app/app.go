@@ -246,6 +246,9 @@ type app struct {
 	lyricClock lyricClock
 	sweepLaid  [4]*sweepLayout
 	deskClock  lyricClock
+	// deskLit is how many characters of the line sung standing on the
+	// desktop have been sung, while it is laid out, or -1 (deskColumn).
+	deskLit float32
 	// sweepPosFixed is where the music is, for lyricNow, in tests without a player.
 	sweepPosFixed time.Duration
 	queueList     ui.ListState
