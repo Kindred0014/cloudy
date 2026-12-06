@@ -119,6 +119,8 @@ type Player struct {
 	retryTimer *time.Timer
 	retries    int // reconnections for the current selection
 
+	skippedUnplayable bool // this selection was reached by skipping a failed load
+
 	// Crossfade, if set, is how long songs fade into each other as one
 	// ends: 0 for not at all.
 	Crossfade func() time.Duration
@@ -542,6 +544,10 @@ func (p *Player) Queue() []netease.Track { return p.queue }
 
 // Playing reports what the listener wants: false while paused.
 func (p *Player) Playing() bool { return p.playing }
+
+// SkippedUnplayable reports whether the current load selected a fallback
+// track after an unplayable one, including after the fallback opens.
+func (p *Player) SkippedUnplayable() bool { return p.track != nil && p.skippedUnplayable }
 
 // Loading reports whether the current track is still loading.
 func (p *Player) Loading() bool { return p.loading || p.awaiting || p.stalled() }
@@ -1068,6 +1074,7 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 	t := p.queue[p.order[at]]
 	p.track = &t
 	p.loading, p.playing, p.err = true, play, ""
+	p.skippedUnplayable = skipped > 0
 	p.awaiting = false
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
