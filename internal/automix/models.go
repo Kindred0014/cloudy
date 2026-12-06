@@ -99,7 +99,8 @@ func Download(ctx context.Context, root string, progress func(done, total int64)
 	total := Size(root)
 	var before int64
 	if !speech.RuntimeInstalled(root) {
-		if err := speech.DownloadRuntime(ctx, root, progress); err != nil {
+		// Its progress is of the whole download.
+		if err := speech.DownloadRuntime(ctx, root, func(done, _ int64) { progress(done, total) }); err != nil {
 			return err
 		}
 		before = speech.RuntimeSize()

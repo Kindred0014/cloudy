@@ -11,7 +11,7 @@ import (
 type beatModel struct{ s *onnx.Session }
 
 func openBeatModel(path string, threads int) (*beatModel, error) {
-	s, err := onnx.Open(path, onnx.Options{Threads: threads})
+	s, err := onnx.Open(path, onnx.Options{Threads: threads, Lean: true})
 	if err != nil {
 		return nil, err
 	}

@@ -623,6 +623,7 @@ func (p *Player) smartEnd(at int) bool {
 		p.arm(t.at, t.out, &t.shape)
 		if p.armed != nil {
 			p.armed.in = in
+			p.lastJoin = t.why
 		} else if p.layer != nil {
 			p.layer.use(nil)
 		}
@@ -647,6 +648,10 @@ func (p *Player) smartEnd(at int) bool {
 	p.crossTo(at, t.out, t.in)
 	return true
 }
+
+// LastJoin is how the last smart join was planned, in words: what was
+// heard, the style chosen and what shaped it.
+func (p *Player) LastJoin() string { return p.lastJoin }
 
 // due reports whether the track playing is at pos, or past it. A moment
 // before, the player looks again just then, finer than watchEnd does.

@@ -40,11 +40,17 @@ func automixTestApp(t *testing.T, installed bool) (*app, *[]*fakeFinder) {
 	return a, &made
 }
 
-// The player has the models while smart transitions are on and they are
-// installed; the helper goes when they are off.
+// The player has the models while smart transitions are on, they are
+// installed and the listener chose to use them; the helper goes when they
+// are off.
 func TestUseAutomixFollowsSmart(t *testing.T) {
 	a, made := automixTestApp(t, true)
 	a.settings.setTransition(transitionSmart)
+	a.useAutomix()
+	if a.pl.Beats != nil || len(*made) != 0 || a.smartLevel() != "" {
+		t.Fatal("installed but not chosen, and used")
+	}
+	a.settings.AutomixUse = true
 	a.useAutomix()
 	if a.pl.Beats == nil || len(*made) != 1 || a.smartLevel() != "完全体" {
 		t.Fatalf("on: beats %v, %d made, %s", a.pl.Beats != nil, len(*made), a.smartLevel())
@@ -61,8 +67,9 @@ func TestUseAutomixFollowsSmart(t *testing.T) {
 
 	b, made := automixTestApp(t, false)
 	b.settings.setTransition(transitionSmart)
+	b.settings.AutomixUse = true
 	b.useAutomix()
-	if b.pl.Beats != nil || len(*made) != 0 || b.smartLevel() != "兼容" {
+	if b.pl.Beats != nil || len(*made) != 0 || b.smartLevel() != "" {
 		t.Fatal("not installed, and run")
 	}
 }
@@ -78,9 +85,10 @@ func TestDeleteAutomixKeepsCaptionsRuntime(t *testing.T) {
 		removeAutomix = func(string) error { removed <- false; return nil }
 		removeRuntime = func(string) error { removed <- true; return nil }
 		a.settings.setTransition(transitionSmart)
+		a.settings.AutomixUse = true
 		a.useAutomix()
 		a.deleteAutomix()
-		if a.pl.Beats != nil || !(*made)[0].closed || a.smartLevel() != "兼容" {
+		if a.pl.Beats != nil || !(*made)[0].closed || a.smartLevel() != "" {
 			t.Fatal("deleted, and still used")
 		}
 		var runtime bool
@@ -102,33 +110,13 @@ func TestDeleteAutomixKeepsCaptionsRuntime(t *testing.T) {
 func TestAutomixRowDownloads(t *testing.T) {
 	a, _ := automixTestApp(t, false)
 	a.settings.setTransition(transitionSmart)
-	started := make(chan struct{}, 1)
-	old := downloadAutomix
-	defer func() { downloadAutomix = old }()
-	downloadAutomix = func(ctx context.Context, dir string, progress func(int64, int64)) error {
-		started <- struct{}{}
-		<-ctx.Done()
-		return ctx.Err()
-	}
 	a.openSettingsAt(settingsPlayback)
 	tt := ui.NewTester(a.view, 1200, 900)
 	settle(tt)
 	if _, ok := tt.Find("完全体模型"); !ok {
 		t.Fatal("no row for the models")
 	}
-	if err := tt.Click("下载"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the download did not start")
-	}
-	tt.Frame()
-	if !a.automix.model.downloading {
-		t.Fatal("not downloading")
-	}
-	a.cancelAutomixDownload()
+	// Its 下载 asks first: TestAutomixDownloadAsksFirst.
 
 	// Not 智能: no row.
 	a.settings.setTransition(transitionFade)
@@ -171,4 +159,75 @@ func TestStemsForKeepsTheNewest(t *testing.T) {
 	if len(names) != stemsKept || names[0] != "2-end.stems" {
 		t.Errorf("kept %v", names)
 	}
+}
+
+// 使用完全体 is offered under 智能混音 once the models are installed, off
+// until turned on; 鼓点加花 only while they are in use.
+func TestAutomixRowsFollowUse(t *testing.T) {
+	for _, c := range []struct{ installed, use, useRow, buildRow bool }{
+		{false, false, false, false},
+		{false, true, false, false},
+		{true, false, true, false},
+		{true, true, true, true},
+	} {
+		a, _ := automixTestApp(t, c.installed)
+		a.settings.setTransition(transitionSmart)
+		a.settings.AutomixUse = c.use
+		a.openSettingsAt(settingsPlayback)
+		tt := ui.NewTester(a.view, 1200, 900)
+		settle(tt)
+		_, useRow := tt.Find("使用完全体")
+		_, buildRow := tt.Find("鼓点加花")
+		if useRow != c.useRow || buildRow != c.buildRow {
+			t.Errorf("%+v: 使用完全体 %v, 鼓点加花 %v", c, useRow, buildRow)
+		}
+	}
+	if defaultSettings().AutomixUse {
+		t.Error("the models used by default")
+	}
+}
+
+// 下载 asks first, saying what the models cost; only its own 下载 starts
+// the download.
+func TestAutomixDownloadAsksFirst(t *testing.T) {
+	a, _ := automixTestApp(t, false)
+	old := downloadAutomix
+	t.Cleanup(func() { downloadAutomix = old })
+	downloadAutomix = func(ctx context.Context, dir string, progress func(done, total int64)) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	a.settings.setTransition(transitionSmart)
+	a.openSettingsAt(settingsPlayback)
+	tt := ui.NewTester(a.view, 1200, 900)
+	settle(tt)
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.automix.asking || a.automix.model.downloading {
+		t.Fatalf("asking %v, downloading %v", a.automix.asking, a.automix.model.downloading)
+	}
+	if _, ok := tt.Find("下载完全体模型？"); !ok {
+		t.Fatal("no dialog")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.automix.asking || a.automix.model.downloading {
+		t.Fatal("cancelled, and downloading")
+	}
+	// The settings away, the only 下载 is the dialog's.
+	a.settingsView.open = false
+	a.automix.asking = true
+	settle(tt)
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.automix.model.downloading {
+		t.Fatal("not downloading after 下载")
+	}
+	a.cancelAutomixDownload()
 }

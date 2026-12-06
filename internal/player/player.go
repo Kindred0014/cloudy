@@ -137,6 +137,10 @@ type Player struct {
 	// voice by voice (automix.Analyzer).
 	Stems StemFinder
 
+	// BuildUp, if set, reports whether joins handed over voice by voice
+	// build up to the drums' swap (performance mode, #396).
+	BuildUp func() bool
+
 	ending  *ending       // how the track playing ends, measured or on its way
 	endWait int           // the load whose end is looked at again in a moment (due)
 	startAt time.Duration // where in the next track loaded to start
@@ -145,6 +149,7 @@ type Player struct {
 	pre        *preload      // the next track, loading as this one nears its end
 	watchDone  chan struct{} // closed to stop watching the track's end
 	endFade    int           // the load whose end fades, once
+	lastJoin   string        // how the last smart join was planned, for app_state
 	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
 	crossNext  *crossing     // the next track comes in under the one before

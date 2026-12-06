@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/automix"
 	"netease-music-mygo/internal/player"
@@ -88,6 +89,7 @@ func pruneStems(dir string, keep int) {
 type automixState struct {
 	model  modelState
 	finder beatFinder
+	asking bool // the dialog before the download is open
 }
 
 // automixReady reports whether the models are installed, looking once.
@@ -102,14 +104,19 @@ func (a *app) automixReady() bool {
 	return m.installed
 }
 
-// smartLevel is how far smart transitions go, as 歌曲过渡 shows it: by
-// what the models hear, or by the songs' sound alone, their beats, keys and
-// tone as the app measures them.
+// smartLevel is the value 歌曲过渡 shows under 智能混音: 完全体 where the
+// models are used, nothing otherwise.
 func (a *app) smartLevel() string {
-	if a.automixReady() {
+	if a.automixInUse() {
 		return "完全体"
 	}
-	return "兼容"
+	return ""
+}
+
+// automixInUse reports whether smart transitions use the models: on, the
+// models installed, and the listener chose to.
+func (a *app) automixInUse() bool {
+	return a.smartTransition() && a.automixReady() && a.settings.AutomixUse
 }
 
 // useAutomix gives the player the models while smart transitions are on
@@ -118,7 +125,7 @@ func (a *app) useAutomix() {
 	if a.pl == nil {
 		return
 	}
-	on := a.smartTransition() && a.automixReady()
+	on := a.automixInUse()
 	st := &a.automix
 	if on && st.finder == nil {
 		dir, err := modelDir()
@@ -256,7 +263,7 @@ func (a *app) automixRow(k *settingsKit, on bool) {
 		desc = "未下载，约 " + megabytes(size)
 	}
 	k.rowOf(settingRow{label: "完全体模型", desc: desc, keep: true, sub: true,
-		tip: "Beat This! 拍点模型听出每一拍和每个小节从哪开始，让两首歌按小节对齐；HTDemucs 分轨模型把鼓、贝斯、人声分开，让它们各自交接"}, func() {
+		tip: "用 AI 把歌里的鼓、贝斯和人声分开来接，过渡更干净。使用时后台会额外占用较多内存"}, func() {
 		switch {
 		case !automixAvailable():
 		case m.downloading:
@@ -267,8 +274,44 @@ func (a *app) automixRow(k *settingsKit, on bool) {
 			k.confirm("automix-model", "删除", false, a.deleteAutomix)
 		default:
 			if k.button("automix-model", "下载", nil, false, false).Clicked() {
-				a.startAutomixDownload()
+				a.automix.asking = true // told what it costs first
 			}
 		}
+	})
+}
+
+// automixDownloadDialog says what the full-tier models cost before they
+// are downloaded: the size, and the memory they take while in use.
+func (a *app) automixDownloadDialog(c *ui.Context) {
+	a.dialog(c, "automix-download", 0.35, &a.automix.asking, func(panel ui.Element) {
+		a.dialogPane(panel, 26, false)
+		ink := a.inkOn(false)
+		panel.Width(420).TextColor(ink.text)
+		size := automix.DiskSize()
+		if dir, err := modelDir(); err == nil {
+			size = automix.Size(dir)
+		}
+		dialogHeader(c, ink, "下载完全体模型？", "", func() { a.automix.asking = false })
+		// What it costs, set apart in the color of the settings' cautions.
+		ui.Column(c).Padding(0, 28).Children(func() {
+			ui.Row(c).Padding(12, 14).Gap(10).Radius(14).Background(warnColor.Alpha(0.14)).Children(func() {
+				ui.Icon(c, iconWarn).Size(18, 18).Shrink(0).TextColor(warnColor)
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Text(c, "使用时会额外占用 400 MB～1 GB 内存").FontSize(14.5).FontWeight(600).LineHeight(1.4)
+					ui.Text(c, "每次换歌前后约两分钟，后台还会占用一部分 CPU").FontSize(12.5).TextColor(ink.muted).LineHeight(1.4)
+				})
+			})
+		})
+		ui.Text(c, "模型约 "+megabytes(size)+"。内存不大或常边听歌边打游戏的，建议只用普通的智能混音。下载后需打开「使用完全体」才生效。").
+			FontSize(12.5).TextColor(ink.muted).LineHeight(1.4).Padding(10, 28, 0, 28)
+		dialogFooter(c, func() {
+			if settingButton(c.Key("cancel"), ink, "取消", nil, false, false).AutoFocus().Clicked() {
+				a.automix.asking = false
+			}
+			if primaryButton(c.Key("ok"), "下载", nil, a.pal, false).Clicked() {
+				a.automix.asking = false
+				a.startAutomixDownload()
+			}
+		})
 	})
 }

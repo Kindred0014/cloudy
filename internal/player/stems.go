@@ -339,7 +339,8 @@ type stemPlan struct {
 	wall   float64
 	out    bool
 	h      handover
-	until  int64 // the frame after which the stems are let go
+	until  int64    // the frame after which the stems are let go
+	build  *buildUp // the build-up to the swap, nil for none
 }
 
 // at is the second of the join frame is at.
@@ -349,12 +350,21 @@ func (p *stemPlan) at(frame int64) float64 { return float64(frame-p.from) / p.pe
 func (p *stemPlan) gains(frame int64) [4]float64 {
 	s, h := p.at(frame), p.h
 	if p.out {
-		return [4]float64{
+		g := [4]float64{
 			fall(h.swap, h.swap+swapEdgeSec, s),
 			fall(h.bassAt, h.bassAt+swapEdgeSec, s),
 			fall(p.wall*sweepEnd, p.wall, s),
 			fall(h.exit.from, h.exit.to, s),
 		}
+		if b := p.build; b != nil {
+			// What the build-up takes over is not heard as well.
+			m := b.mask(s)
+			g[stemDrums] *= m
+			if b.plan.other {
+				g[stemOther] *= m
+			}
+		}
+		return g
 	}
 	return [4]float64{
 		rise(h.swap, h.swap+swapEdgeSec, s),
@@ -509,7 +519,7 @@ func (l *stemLayer) mix(buf []float32, p *stemPlan) {
 			if l.hpAt > 0 {
 				other = l.hpf.run(&l.hp[c], other)
 			}
-			y := g[stemDrums]*d + g[stemBass]*b + g[stemOther]*other + g[stemVocals]*v
+			y := g[stemDrums]*d + g[stemBass]*b + g[stemOther]*other + g[stemVocals]*v + p.build.sample(f, c)
 			buf[i+int64(c)] = float32(mix + w*(y-mix))
 		}
 	}
@@ -649,6 +659,20 @@ func (p *Player) stemsFor(t *transition, n *preload) *stemPlan {
 	t.bands, t.sweep, t.echo, t.tilt, t.stems = false, false, false, [2]float64{}, true
 	t.why += fmt.Sprintf("; handed over voice by voice: drums at %.1f s, bass at %.1f, vocals out %v at %.1f, in at %.1f",
 		h.swap, h.bassAt, h.exit.kind, h.exit.from, h.vocalIn)
+	if p.BuildUp != nil && p.BuildUp() {
+		lift, hot := math.NaN(), false
+		if start, ok := n.begins(); ok {
+			lift, hot = start.level-p.ending.v.level, start.hot
+		}
+		beats := p.ending.v.edge.meter
+		if beats <= 0 {
+			beats = 4
+		}
+		if b := buildFor(o, chooseIntensity(hot, lift), bar, beats); b != nil {
+			o.build = b
+			t.why += "; " + b.plan.reason
+		}
+	}
 	p.layer.use(o)
 	return i
 }

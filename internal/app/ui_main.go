@@ -153,6 +153,7 @@ func (a *app) view(c *ui.Context) {
 	a.settingsPanel(c)
 	a.privateMessagesPanel(c)
 	a.globalGlassDialog(c)
+	a.automixDownloadDialog(c)
 	a.signOutDialog(c)
 	a.introDialog(c)
 	a.accentDialog(c)
