@@ -882,12 +882,18 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		k.row("音量均衡", "按网易云测得的响度调整音量，让每首歌听起来一样响", func() {
 			k.toggle("normalize", "音量均衡", &s.Normalize, false, func() { a.pl.SetVolume(a.volume) })
 		})
-		k.row("歌曲过渡", "一首歌放完、接上下一首的方式，只对歌曲生效", func() {
+		// Smart, how far it goes is the row's value; otherwise what it is,
+		// its tooltip.
+		transitionRow, desc := k.row, "一首歌放完、接上下一首的方式，只对歌曲生效；开启后手动切歌也会短暂淡入淡出"
+		if s.transition() == transitionSmart {
+			transitionRow, desc = k.stateRow, smartLevel
+		}
+		transitionRow("歌曲过渡", desc, func() {
 			i := s.transition()
 			if k.pickTips("transition", &i, []string{
 				"一首放完再放下一首",
 				"每首歌快结束时渐渐变轻，下一首渐渐响起",
-				"跳过歌尾和歌头的静音，按每首歌怎样结束决定过渡的长短，不盖住最后一句歌词；专辑里连着的歌不混在一起",
+				"听两首歌的节拍、调性和首尾，选择卡拍切断、交接低音或盖过尾奏，必要时微调速度对齐节拍；不盖住最后一句歌词，专辑里连着的歌不混在一起",
 			}, "关闭", "淡入淡出", "智能") {
 				s.setTransition(i)
 				a.changed()

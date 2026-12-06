@@ -494,13 +494,18 @@ func (p *Player) disarm() {
 
 // A tail is a track faded out on its own, under the next fading in.
 type tail struct {
-	fade fader
-	out  *audio.Player
-	s    stream
+	fade   fader
+	out    *audio.Player
+	s      stream
+	closed bool
 }
 
-// close stops the tail's player and its download.
+// close stops the tail's player and its download, once.
 func (t *tail) close() {
+	if t.closed {
+		return
+	}
+	t.closed = true
 	// Alone again, the track playing cannot pass full scale on its own.
 	audio.SetSoftClip(false)
 	t.out.Pause()
@@ -547,6 +552,54 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 				p.tail = nil
 				t.close()
 			}
+		})
+	})
+}
+
+// skipFade is how long a song moved on from by hand fades out, and the one
+// moved to fades in, where songs go into each other: a moment, not a
+// transition, which a press asks to be over.
+const skipFade = 800 * time.Millisecond
+
+// skipFades reports whether moving by hand to the track at order[at] fades
+// the song playing out under it: both songs, one playing, songs set to go
+// into each other.
+func (p *Player) skipFades(at int) bool {
+	if p.out == nil || !p.playing || !p.out.Playing() || p.track == nil || p.track.ProgramID != 0 {
+		return false
+	}
+	if p.crossfade() <= 0 && !p.smart() {
+		return false
+	}
+	if at < 0 || at >= len(p.order) {
+		return false
+	}
+	next := p.queue[p.order[at]]
+	return next.ProgramID == 0 && next.ID != p.track.ID
+}
+
+// leave takes the track playing from the player as a tail, playing on as
+// it is, for stop to leave alone.
+func (p *Player) leave() *tail {
+	p.cutTail()
+	level, gain := p.fade.detach()
+	t := &tail{out: p.out, s: p.stream}
+	t.fade.gain = gain
+	t.fade.attach(t.out, level)
+	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
+	return t
+}
+
+// fadeAway fades the tail t out over d under what plays next, and closes it.
+func (p *Player) fadeAway(t *tail, d time.Duration) {
+	p.tail = t
+	audio.SetSoftClip(true)
+	t.fade.fade(0, d, func() {
+		p.post(func() {
+			if p.tail == t {
+				p.tail = nil
+			}
+			t.close()
 		})
 	})
 }

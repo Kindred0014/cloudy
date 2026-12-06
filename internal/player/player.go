@@ -1025,7 +1025,17 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 		from = p.startAt
 	}
 	p.startAt = 0
+	// Moved on by hand from a song playing, songs set to go into each
+	// other: it fades out under the next, briefly, rather than stop.
+	var leaving *tail
+	if crossIn == 0 && overlaps == nil && p.skipFades(at) {
+		leaving = p.leave()
+		crossIn = skipFade
+	}
 	p.stop()
+	if leaving != nil {
+		p.fadeAway(leaving, skipFade)
+	}
 	p.retries = retries
 	p.crossing = overlaps
 	gen := p.gen

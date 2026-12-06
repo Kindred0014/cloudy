@@ -43,6 +43,11 @@ func (a *app) crossfade() time.Duration {
 	return time.Duration(a.crossfadeSec()) * time.Second
 }
 
+// smartLevel is how far smart transitions go, as 歌曲过渡 shows it: by the
+// songs' sound alone, their beats, keys and tone, without the models that
+// part a song into its voices and instruments.
+const smartLevel = "兼容"
+
 // smartTransition reports whether songs go into each other by how they end
 // and begin.
 func (a *app) smartTransition() bool { return a.settings.transition() == transitionSmart }
