@@ -89,7 +89,7 @@ func (p *Player) startPreload(at int) {
 	n.starting, n.stopStarting = context.WithCancel(context.Background())
 	p.pre = n
 	if p.smart() {
-		go n.measureStart()
+		go n.measureStart(p.Beats)
 	} else {
 		close(n.started)
 	}

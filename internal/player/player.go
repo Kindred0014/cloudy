@@ -126,6 +126,11 @@ type Player struct {
 	// end and begin (transition.go), rather than as Crossfade says.
 	Smart func() bool
 
+	// Beats, if set, hears where the beats and the bar lines of a song's
+	// end and the next one's start fall, for smart transitions to join
+	// on, in place of the estimate (automix.Analyzer).
+	Beats BeatFinder
+
 	ending  *ending       // how the track playing ends, measured or on its way
 	endWait int           // the load whose end is looked at again in a moment (due)
 	startAt time.Duration // where in the next track loaded to start

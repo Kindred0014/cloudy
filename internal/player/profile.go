@@ -1,9 +1,12 @@
 package player
 
 import (
+	"context"
 	"math"
+	"slices"
 	"time"
 
+	"netease-music-mygo/internal/automix"
 	"netease-music-mygo/internal/beat"
 )
 
@@ -29,6 +32,83 @@ type edge struct {
 	major      bool
 	keyConf    float64    // how far the key stands out from the next likeliest, 0 to 1
 	tone       [3]float64 // the shares of the sound under 250 Hz, to 4 kHz, and over
+
+	// Where Beat This! heard the edge (#394): the beats above are its,
+	// and these the ones of them that start a bar, and how many beats a
+	// bar has, 0 if not known. The estimate's are not mixed in.
+	model     bool
+	downbeats []time.Duration
+	meter     int
+}
+
+// A BeatFinder hears the beats and the bar lines of mono, at
+// automix.BeatRate, as automix.Analyzer.Beats does.
+type BeatFinder func(ctx context.Context, mono []float32) (automix.Grid, error)
+
+// modelWait is how long a window waits for the model to hear it.
+const modelWait = 15 * time.Second
+
+// fromModel lays what the model heard of the window from start on over
+// the edge, in place of the estimate: its beats, the tempo they keep, its
+// bar lines. False, leaving the estimate, with too few beats to trust.
+func (e *edge) fromModel(g automix.Grid, start time.Duration) bool {
+	if len(g.Beats) < 8 {
+		return false
+	}
+	at := func(s float64) time.Duration { return start + time.Duration(s*float64(time.Second)) }
+	beats := make([]time.Duration, len(g.Beats))
+	gaps := make([]float64, 0, len(g.Beats)-1)
+	for i, b := range g.Beats {
+		beats[i] = at(b)
+		if i > 0 {
+			gaps = append(gaps, b-g.Beats[i-1])
+		}
+	}
+	slices.Sort(gaps)
+	if gaps[len(gaps)/2] <= 0 {
+		return false
+	}
+	e.beats, e.bpm, e.confidence, e.model = beats, 60/gaps[len(gaps)/2], 1, true
+	e.downbeats, e.bar, e.meter = nil, -1, 0
+	for _, d := range g.Downbeats {
+		e.downbeats = append(e.downbeats, at(d))
+	}
+	if len(e.downbeats) > 0 {
+		// A downbeat is one of the beats, to the sample.
+		e.bar = slices.Index(e.beats, e.downbeats[0])
+	}
+	// The beats a bar has: how many most often lie from one bar line to
+	// the next.
+	var counts []int
+	for i := 1; i < len(e.downbeats); i++ {
+		a, b := slices.Index(e.beats, e.downbeats[i-1]), slices.Index(e.beats, e.downbeats[i])
+		if a >= 0 && b > a {
+			counts = append(counts, b-a)
+		}
+	}
+	if len(counts) >= 2 {
+		slices.Sort(counts)
+		if m := counts[len(counts)/2]; m >= 2 && m <= 7 {
+			e.meter = m
+		}
+	}
+	return true
+}
+
+// barGridNear is the bar lines of e, laid on the one the model heard
+// nearest t. False without them.
+func (e edge) barGridNear(t time.Duration) (grid, bool) {
+	bpm := e.tempo()
+	if !e.model || e.meter == 0 || len(e.downbeats) == 0 || bpm <= 0 {
+		return grid{}, false
+	}
+	best := e.downbeats[0]
+	for _, d := range e.downbeats {
+		if (d - t).Abs() < (best - t).Abs() {
+			best = d
+		}
+	}
+	return grid{offset: best, period: time.Duration(float64(e.meter) * 60 / bpm * float64(time.Second))}, true
 }
 
 // The bands the sound is divided into for its tone, as Folia's.
@@ -68,6 +148,12 @@ type edgeMeter struct {
 	lowN      int
 	step      int
 	lows      []float64
+
+	// The window, mono at automix.BeatRate, for the model to hear, when
+	// there is one.
+	hear *automix.Resampler
+	mono []float32
+	keep bool
 }
 
 func newEdgeMeter(rate int, start time.Duration) *edgeMeter {
@@ -106,6 +192,12 @@ func newEdgeMeter(rate int, start time.Duration) *edgeMeter {
 
 // write takes frames of ch channels, interleaved.
 func (m *edgeMeter) write(frames []float32, ch int) {
+	if m.keep {
+		if m.hear == nil {
+			m.hear = automix.NewResampler(int(m.rate), ch, automix.BeatRate)
+		}
+		m.mono = m.hear.Push(m.mono, frames)
+	}
 	stereo := frames
 	if ch != 2 {
 		stereo = make([]float32, len(frames)/ch*2)
@@ -147,6 +239,27 @@ func (m *edgeMeter) measure() {
 			m.chroma[c] += math.Sqrt(p)
 		}
 	}
+}
+
+// listen keeps the window for find to hear, if there is one.
+func (m *edgeMeter) listen(find BeatFinder) {
+	m.keep = find != nil
+}
+
+// heard is the edge measured, its beats as find hears them where it can,
+// in time.
+func (m *edgeMeter) heard(ctx context.Context, find BeatFinder) edge {
+	e := m.result()
+	if find == nil || len(m.mono) == 0 {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(ctx, modelWait)
+	defer cancel()
+	if g, err := find(ctx, m.mono); err == nil {
+		e.fromModel(g, m.start)
+	}
+	m.mono = nil
+	return e
 }
 
 // result is the edge measured.

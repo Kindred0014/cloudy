@@ -886,7 +886,7 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		// its tooltip.
 		transitionRow, desc := k.row, "一首歌放完、接上下一首的方式，只对歌曲生效；开启后手动切歌也会短暂淡入淡出"
 		if s.transition() == transitionSmart {
-			transitionRow, desc = k.stateRow, smartLevel
+			transitionRow, desc = k.stateRow, a.smartLevel()
 		}
 		transitionRow("歌曲过渡", desc, func() {
 			i := s.transition()
@@ -897,8 +897,10 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 			}, "关闭", "淡入淡出", "智能") {
 				s.setTransition(i)
 				a.changed()
+				a.useAutomix()
 			}
 		})
+		a.automixRow(k, s.transition() == transitionSmart)
 		if s.transition() == transitionFade {
 			k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", true, func() {
 				labels := make([]string, len(crossfadeChoices))

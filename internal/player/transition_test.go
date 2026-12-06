@@ -69,16 +69,16 @@ func TestMeasureEnd(t *testing.T) {
 			return 0.5
 		}, 100 * sec, 100 * sec},
 	} {
-		got, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: c.level})
+		got, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: c.level}, nil)
 		if !ok || !near(got.quiet, c.quiet) || !near(got.end, c.end) || !near(got.length, 100*sec) {
 			t.Errorf("%s: %+v %v, want quiet %v end %v", c.name, got, ok, c.quiet, c.end)
 		}
 	}
-	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: func(float64) float64 { return 0 }}); ok {
+	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: func(float64) float64 { return 0 }}, nil); ok {
 		t.Error("silence has an end")
 	}
 	// A file that ends elsewhere than it says is not trusted.
-	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, says: 820000, level: func(float64) float64 { return 0.5 }}); ok {
+	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, says: 820000, level: func(float64) float64 { return 0.5 }}, nil); ok {
 		t.Error("trusted a file shorter than it says")
 	}
 }

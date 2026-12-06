@@ -143,7 +143,7 @@ type songEnd struct {
 }
 
 // measureEnd measures the end of the song s decodes.
-func measureEnd(ctx context.Context, s audio.Decoder) (songEnd, bool) {
+func measureEnd(ctx context.Context, s audio.Decoder, find BeatFinder) (songEnd, bool) {
 	rate, total := s.SampleRate(), s.Len()
 	if rate <= 0 || total <= 0 {
 		return songEnd{}, false
@@ -153,6 +153,7 @@ func measureEnd(ctx context.Context, s audio.Decoder) (songEnd, bool) {
 		return songEnd{}, false
 	}
 	m := newEdgeMeter(rate, time.Duration(float64(from)/float64(rate)*float64(time.Second)))
+	m.listen(find)
 	env, n, err := readEnvelope(ctx, s, 2*endWindow, m)
 	if err != nil {
 		return songEnd{}, false
@@ -167,8 +168,11 @@ func measureEnd(ctx context.Context, s audio.Decoder) (songEnd, bool) {
 		return songEnd{}, false
 	}
 	e, ok := endOf(env, at(from), at(from+n))
-	e.edge = m.result()
-	return e, ok
+	if !ok {
+		return e, false
+	}
+	e.edge = m.heard(ctx, find)
+	return e, true
 }
 
 // endOf is the songEnd of a song whose envelope from start on is env, its
@@ -290,6 +294,7 @@ func (p *Player) measureEnding() {
 	e := &ending{done: make(chan struct{}), stop: cancel}
 	p.ending = e
 	durationMs := p.track.Duration
+	find := p.Beats
 	go func() {
 		defer close(e.done)
 		defer cancel()
@@ -298,12 +303,12 @@ func (p *Player) measureEnding() {
 			return
 		}
 		defer ms.Close()
-		e.v, e.ok = measureEnd(ctx, ms)
+		e.v, e.ok = measureEnd(ctx, ms, find)
 	}()
 }
 
 // measureStart measures how the preload's song begins, once it opened.
-func (n *preload) measureStart() {
+func (n *preload) measureStart(find BeatFinder) {
 	defer close(n.started)
 	select {
 	case <-n.audio:
@@ -323,9 +328,12 @@ func (n *preload) measureStart() {
 	}
 	defer ms.Close()
 	m := newEdgeMeter(ms.SampleRate(), 0)
+	m.listen(find)
 	if env, _, err := readEnvelope(n.starting, ms, startWindow, m); err == nil {
 		n.start, n.startOK = startOf(env)
-		n.start.edge = m.result()
+		if n.startOK {
+			n.start.edge = m.heard(n.starting, find)
+		}
 	}
 }
 
@@ -423,7 +431,18 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	body := max(e.quiet, end-maxTail)
 	anchor := min(latest, max(body, sung, now))
 	at := anchor
-	if outOK {
+	onBar := false
+	if bars, ok := e.edge.barGridNear(anchor); ok {
+		// On the first bar line from there, where the model heard them
+		// and it leaves the join its room; else on the one before, the
+		// song ending gone less than a bar before its sound is.
+		if b := anchor + bars.phase(anchor); b <= latest {
+			at, onBar = b, true
+		} else if b -= bars.period; b > now && b >= sung {
+			at, onBar = b, true
+		}
+	}
+	if !onBar && outOK {
 		// On a beat, within one.
 		if b := out.snap(anchor, beat); b >= min(anchor, latest) && b <= latest {
 			at = b
@@ -438,13 +457,23 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 		// Past the next song's silence, then on to the beat of it that lands
 		// on the next beat of the song ending, as fast as that plays.
 		floor := min(maxTail, max(0, s.lead-entryMargin))
-		in, inOK := s.edge.gridNear(floor)
-		var phase time.Duration
-		if outOK {
-			out, _ = e.edge.gridNear(at)
-			phase = time.Duration(float64(out.phase(at)) / m.stretch)
+		inBars, inOK := s.edge.barGridNear(floor)
+		outBars, outBarsOK := e.edge.barGridNear(at)
+		if inOK && outBarsOK {
+			// Bar on bar: its bar line comes in on the next one of the
+			// song ending.
+			phase := time.Duration(float64(outBars.phase(at)) / m.stretch)
+			t.skip = alignEntry(floor, inBars, true, phase, true)
+			t.shape.why += "; bar lines matched"
+		} else {
+			in, inOK := s.edge.gridNear(floor)
+			var phase time.Duration
+			if outOK {
+				out, _ = e.edge.gridNear(at)
+				phase = time.Duration(float64(out.phase(at)) / m.stretch)
+			}
+			t.skip = alignEntry(floor, in, inOK, phase, outOK)
 		}
-		t.skip = alignEntry(floor, in, inOK, phase, outOK)
 	}
 	return t, true
 }
