@@ -37,9 +37,11 @@ const (
 	// one loads: the window, with room to open and decode.
 	smartLead = endWindow + 15*time.Second
 	// stemLead is how much sooner it is measured where its stems are to be
-	// parted: about 20 s for each side, one after the other, on a quarter
-	// of a recent CPU, with room for a slower one.
-	stemLead = 45 * time.Second
+	// parted: 20-25 s for each side, one after the other, on a quarter of
+	// a recent CPU, after the next one has opened and been measured, with
+	// room for a slower one. 45 s was found short: the second side was
+	// still being parted as the join began.
+	stemLead = 75 * time.Second
 	// smartLeast is how long a song must be to be measured.
 	smartLeast = 2 * endWindow
 	// envStep is how long each stretch of an envelope is.
