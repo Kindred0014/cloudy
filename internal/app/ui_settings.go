@@ -882,16 +882,30 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		k.row("音量均衡", "按网易云测得的响度调整音量，让每首歌听起来一样响", func() {
 			k.toggle("normalize", "音量均衡", &s.Normalize, false, func() { a.pl.SetVolume(a.volume) })
 		})
-		k.row("歌曲过渡", "一首歌放完、接上下一首的方式，只对歌曲生效", func() {
+		// Smart, how far it goes is the row's value; otherwise what it is,
+		// its tooltip.
+		transitionRow, desc := k.row, "一首歌放完、接上下一首的方式，只对歌曲生效；开启后手动切歌也会短暂淡入淡出"
+		if s.transition() == transitionSmart && a.smartLevel() != "" {
+			transitionRow, desc = k.stateRow, a.smartLevel()
+		}
+		transitionRow("歌曲过渡", desc, func() {
 			i := s.transition()
 			if k.pickTips("transition", &i, []string{
 				"一首放完再放下一首",
 				"每首歌快结束时渐渐变轻，下一首渐渐响起",
-				"跳过歌尾和歌头的静音，按每首歌怎样结束决定过渡的长短，不盖住最后一句歌词；专辑里连着的歌不混在一起",
-			}, "关闭", "淡入淡出", "智能") {
+				"像 DJ 一样接歌：先听两首歌的节奏和结尾，再自动决定是在鼓点上直接切过去，还是慢慢叠过去；两首速度接近时会对齐鼓点。不会盖住最后一句歌词，专辑里连着的歌照原样播放",
+			}, "关闭", "淡入淡出", "智能混音") {
 				s.setTransition(i)
 				a.changed()
+				a.useAutomix()
 			}
+		})
+		a.automixRow(k, s.transition() == transitionSmart)
+		k.sub("使用完全体", "打开后，换歌前后约两分钟，后台会额外占用 400 MB～1 GB 内存", s.transition() == transitionSmart && a.automixReady(), func() {
+			k.toggle("automix-use", "使用完全体", &s.AutomixUse, false, a.useAutomix)
+		})
+		k.sub("鼓点加花", "换歌前，上一首的鼓越敲越密、越来越快，在下一首进来的那一刻落下", a.automixInUse(), func() {
+			k.toggle("build-up", "鼓点加花", &s.BuildUp, false, nil)
 		})
 		if s.transition() == transitionFade {
 			k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", true, func() {

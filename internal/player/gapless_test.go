@@ -187,3 +187,47 @@ func TestCrossfadeSkipsShortSongs(t *testing.T) {
 		t.Fatal("faded into a song too short to fade")
 	}
 }
+
+// With songs set to go into each other, moving on by hand fades the song
+// playing out under the next, briefly, and the next in; set to play one
+// after the other, the song stops at once.
+func TestSkipFades(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		p, ch := gaplessPlayer(t)
+		if on {
+			p.Crossfade = func() time.Duration { return 3 * time.Second }
+		}
+		p.nearEnd(10 * time.Second)
+		waitPreload(t, p, ch)
+		if !p.out.Playing() {
+			t.Fatal("not playing")
+		}
+		was := p.out
+		p.Next()
+		if p.Current().ID != 2 || p.out == nil {
+			t.Fatalf("on %v: next played %d", on, p.Current().ID)
+		}
+		if !on {
+			if p.tail != nil {
+				t.Fatal("off: the song moved on from fades")
+			}
+			continue
+		}
+		if p.tail == nil || p.tail.out != was {
+			t.Fatal("the song moved on from stopped at once")
+		}
+		p.fade.mu.Lock()
+		from, to, d := p.fade.from, p.fade.to, p.fade.dur
+		p.fade.mu.Unlock()
+		if from != 0 || to != 1 || d != skipFade {
+			t.Errorf("the next comes in from %v to %v over %v", from, to, d)
+		}
+		// Moving on again cuts the fade short, and fades what plays now.
+		second := p.out
+		p.Prev()
+		if p.tail == nil || p.tail.out != second {
+			t.Error("moving on again left the first fade")
+		}
+		finishNavigation(t, p, ch)
+	}
+}

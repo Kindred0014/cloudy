@@ -67,6 +67,7 @@ type Player struct {
 	Leaving func()
 
 	stretcher *stretch                // between the stream and what plays, for a speed
+	layer     *stemLayer              // under the stretch, a join's stems
 	curSpeed  float64                 // the speed the track playing plays at
 	heardGen  int                     // the load whose listening was told, so it is told once
 	fx        atomic.Pointer[Effects] // the effects, which every track's sound goes through
@@ -126,6 +127,20 @@ type Player struct {
 	// end and begin (transition.go), rather than as Crossfade says.
 	Smart func() bool
 
+	// Beats, if set, hears where the beats and the bar lines of a song's
+	// end and the next one's start fall, for smart transitions to join
+	// on, in place of the estimate (automix.Analyzer).
+	Beats BeatFinder
+
+	// Stems, if set, parts a song's end and the next one's start into
+	// their drums, bass and vocals, for smart transitions to hand over
+	// voice by voice (automix.Analyzer).
+	Stems StemFinder
+
+	// BuildUp, if set, reports whether joins handed over voice by voice
+	// build up to the drums' swap (performance mode, #396).
+	BuildUp func() bool
+
 	ending  *ending       // how the track playing ends, measured or on its way
 	endWait int           // the load whose end is looked at again in a moment (due)
 	startAt time.Duration // where in the next track loaded to start
@@ -134,6 +149,7 @@ type Player struct {
 	pre        *preload      // the next track, loading as this one nears its end
 	watchDone  chan struct{} // closed to stop watching the track's end
 	endFade    int           // the load whose end fades, once
+	lastJoin   string        // how the last smart join was planned, for app_state
 	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
 	crossNext  *crossing     // the next track comes in under the one before
@@ -994,7 +1010,7 @@ func (p *Player) stop() {
 			out.Close()
 		})
 	}
-	p.out, p.stream, p.info, p.stretcher, p.curSpeed = nil, nil, nil, nil, 1
+	p.out, p.stream, p.info, p.stretcher, p.layer, p.curSpeed = nil, nil, nil, nil, nil, 1
 	p.loading = false
 	p.seeking = false
 	p.fade.attach(nil, 1)
@@ -1025,7 +1041,17 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 		from = p.startAt
 	}
 	p.startAt = 0
+	// Moved on by hand from a song playing, songs set to go into each
+	// other: it fades out under the next, briefly, rather than stop.
+	var leaving *tail
+	if crossIn == 0 && overlaps == nil && p.skipFades(at) {
+		leaving = p.leave()
+		crossIn = skipFade
+	}
 	p.stop()
+	if leaving != nil {
+		p.fadeAway(leaving, skipFade)
+	}
 	p.retries = retries
 	p.crossing = overlaps
 	gen := p.gen
@@ -1165,7 +1191,8 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	checked := &checkedStream{stream: s}
 	p.stream, p.info = checked, info
 	p.gain = p.startGain(gen, t, info, s)
-	p.stretcher = newStretch(checked, p.speedOf(&t))
+	p.layer = newStemLayer(checked)
+	p.stretcher = newStretch(p.layer, p.speedOf(&t))
 	p.curSpeed = p.stretcher.speed
 	shaped := newShaper(p.stretcher, &p.fx, &p.fxGlide)
 	dk := newDeck(shaped)
@@ -1174,6 +1201,7 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	// again too, its overlap dipping for a moment, rather than play a
 	// track of a higher rate below it. A shared output ignores it.
 	audio.SetRate(shaped.SampleRate())
+	dk.st = p.stretcher
 	p.deck, p.armed = dk, nil
 	p.out = audio.NewPlayer(dk)
 	// Coming in under the one before, its deck brings it in on the frame
@@ -1183,6 +1211,9 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	p.crossing = nil
 	if crossIn <= 0 {
 		cw = nil
+	}
+	if cw != nil && cw.stems != nil {
+		p.layer.use(cw.stems)
 	}
 	level := 1.0
 	if (p.pending > 0 || crossIn > 0) && cw == nil {
@@ -1207,7 +1238,7 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 		p.pending = 0
 	}
 	if cw != nil {
-		dk.shape(dk.frame(start), dk.frames(crossIn), powerIn)
+		dk.comeIn(dk.frame(start), dk.frames(crossIn), cw.join)
 	}
 	if p.playing {
 		if cw != nil {

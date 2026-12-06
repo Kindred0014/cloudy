@@ -47,6 +47,7 @@ type preload struct {
 	started      chan struct{}
 	start        songStart
 	startOK      bool
+	stems        *stemJob
 	starting     context.Context
 	stopStarting context.CancelFunc
 }
@@ -89,7 +90,7 @@ func (p *Player) startPreload(at int) {
 	n.starting, n.stopStarting = context.WithCancel(context.Background())
 	p.pre = n
 	if p.smart() {
-		go n.measureStart()
+		go n.measureStart(p.Beats, p.Stems)
 	} else {
 		close(n.started)
 	}
@@ -307,6 +308,9 @@ func (p *Player) watchEnd(gen int, out *audio.Player, length time.Duration, done
 	lead := preloadLead + p.crossfade()
 	if p.smart() {
 		lead = smartLead
+		if p.Stems != nil {
+			lead += stemLead
+		}
 	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
@@ -399,7 +403,7 @@ func (p *Player) nearEnd(left time.Duration) {
 	// Its end set to fade out, well before the frames are decoded; the
 	// next comes in under it a moment before, lined up on the frame.
 	if !p.isArmed() {
-		p.arm(p.out.Duration()-d, d)
+		p.arm(p.out.Duration()-d, d, nil)
 	}
 	if left > d+crossLead {
 		return
@@ -426,29 +430,69 @@ const (
 )
 
 // An armed end is the track playing set to fade out from at, over d, of
-// its load gen.
+// its load gen, shaped as a smart transition's join says, if one is.
 type armed struct {
 	gen   int
 	at, d time.Duration
+	join  *shape
+	in    *stemPlan // how the next one's stems come in, nil for none
 }
 
 // A crossing is a track coming in under another: from the moment that
-// one reaches frame of its deck.
+// one reaches frame of its deck, shaped as join says, if anything does.
 type crossing struct {
 	with  *audio.Player
 	frame int64
+	join  *shape
+	stems *stemPlan
 }
 
 // isArmed reports whether the end of the track playing is set to fade.
 func (p *Player) isArmed() bool { return p.armed != nil && p.armed.gen == p.gen }
 
-// arm sets the track playing to fade out from at, over d, in power.
-func (p *Player) arm(at, d time.Duration) {
-	if p.deck == nil {
+// arm sets the track playing to go out from at, over d: in power, or as
+// the join of a smart transition shapes it, if one does.
+func (p *Player) arm(at, d time.Duration, join *shape) {
+	dk := p.deck
+	if dk == nil {
 		return
 	}
-	p.deck.shape(p.deck.frame(at), p.deck.frames(d), powerOut)
-	p.armed = &armed{gen: p.gen, at: at, d: d}
+	m := deckMix{from: dk.frame(at), n: dk.frames(d), gain: powerOut, speed: 1}
+	if join != nil && join.stems {
+		// The stems hand over; the deck plays whole to the join's end.
+		m.gain = stemsOut
+		m.speed = join.stretch
+	} else if join != nil {
+		m.gain = joinOut(join.together)
+		m.tones, _ = joinTones(*join)
+		m.speed = join.stretch
+		if join.echo {
+			m.repeat = throwRepeat(bentBeat(join))
+		}
+	}
+	dk.join(m)
+	p.armed = &armed{gen: p.gen, at: at, d: d, join: join}
+}
+
+// bentBeat is how long a beat of the song ending is as it plays, bent.
+func bentBeat(j *shape) time.Duration {
+	if j.stretch <= 0 {
+		return j.beat
+	}
+	return time.Duration(float64(j.beat) / j.stretch)
+}
+
+// comeIn shapes the deck of a track coming in from frame from, over n, as
+// the join of the crossing says, or in power.
+func (dk *deck) comeIn(from, n int64, join *shape) {
+	m := deckMix{from: from, n: n, gain: powerIn, speed: 1}
+	if join != nil && join.stems {
+		m.gain = stemsIn
+	} else if join != nil {
+		m.gain = joinIn(join.together)
+		_, m.tones = joinTones(*join)
+	}
+	dk.join(m)
 }
 
 // disarm lets the track playing play on as it is: no end set to fade, no
@@ -458,17 +502,25 @@ func (p *Player) disarm() {
 	if p.deck != nil {
 		p.deck.unshape()
 	}
+	if p.layer != nil {
+		p.layer.use(nil)
+	}
 }
 
 // A tail is a track faded out on its own, under the next fading in.
 type tail struct {
-	fade fader
-	out  *audio.Player
-	s    stream
+	fade   fader
+	out    *audio.Player
+	s      stream
+	closed bool
 }
 
-// close stops the tail's player and its download.
+// close stops the tail's player and its download, once.
 func (t *tail) close() {
+	if t.closed {
+		return
+	}
+	t.closed = true
 	// Alone again, the track playing cannot pass full scale on its own.
 	audio.SetSoftClip(false)
 	t.out.Pause()
@@ -488,14 +540,14 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 	p.tellListened(true)
 	if !p.isArmed() {
 		// Late: it fades from the next frame decoded.
-		p.arm(p.out.Position(), d)
+		p.arm(p.out.Position(), d, nil)
 	}
 	a, dk := p.armed, p.deck
 	out, s := p.out, p.stream
 	level, gain := p.fade.detach()
 	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
 	p.fadeInNext = in
-	p.crossNext = &crossing{with: out, frame: dk.frame(a.at)}
+	p.crossNext = &crossing{with: out, frame: dk.frame(a.at), join: a.join, stems: a.in}
 	p.loadAttempt(at, 0, true, 0, 1, 0)
 	// Two songs together may pass full scale where neither does alone.
 	audio.SetSoftClip(true)
@@ -503,14 +555,66 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 	t.fade.gain = gain
 	t.fade.attach(out, level)
 	p.tail = t
-	// Its deck takes it down; it goes once that is done.
+	// Its deck takes it down; it goes once that is done, and its echo,
+	// if it is thrown into one, has rung out.
 	left := a.at + a.d - out.Position() + 200*time.Millisecond
+	if j := a.join; j != nil && j.echo {
+		left += throwShut + throwRepeats*throwRepeat(bentBeat(j))
+	}
 	time.AfterFunc(max(left, 0), func() {
 		p.post(func() {
 			if p.tail == t {
 				p.tail = nil
 				t.close()
 			}
+		})
+	})
+}
+
+// skipFade is how long a song moved on from by hand fades out, and the one
+// moved to fades in, where songs go into each other: a moment, not a
+// transition, which a press asks to be over.
+const skipFade = 800 * time.Millisecond
+
+// skipFades reports whether moving by hand to the track at order[at] fades
+// the song playing out under it: both songs, one playing, songs set to go
+// into each other.
+func (p *Player) skipFades(at int) bool {
+	if p.out == nil || !p.playing || !p.out.Playing() || p.track == nil || p.track.ProgramID != 0 {
+		return false
+	}
+	if p.crossfade() <= 0 && !p.smart() {
+		return false
+	}
+	if at < 0 || at >= len(p.order) {
+		return false
+	}
+	next := p.queue[p.order[at]]
+	return next.ProgramID == 0 && next.ID != p.track.ID
+}
+
+// leave takes the track playing from the player as a tail, playing on as
+// it is, for stop to leave alone.
+func (p *Player) leave() *tail {
+	p.cutTail()
+	level, gain := p.fade.detach()
+	t := &tail{out: p.out, s: p.stream}
+	t.fade.gain = gain
+	t.fade.attach(t.out, level)
+	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
+	return t
+}
+
+// fadeAway fades the tail t out over d under what plays next, and closes it.
+func (p *Player) fadeAway(t *tail, d time.Duration) {
+	p.tail = t
+	audio.SetSoftClip(true)
+	t.fade.fade(0, d, func() {
+		p.post(func() {
+			if p.tail == t {
+				p.tail = nil
+			}
+			t.close()
 		})
 	})
 }

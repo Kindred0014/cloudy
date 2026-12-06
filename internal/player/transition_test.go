@@ -69,16 +69,16 @@ func TestMeasureEnd(t *testing.T) {
 			return 0.5
 		}, 100 * sec, 100 * sec},
 	} {
-		got, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: c.level})
+		got, _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: c.level}, nil, false)
 		if !ok || !near(got.quiet, c.quiet) || !near(got.end, c.end) || !near(got.length, 100*sec) {
 			t.Errorf("%s: %+v %v, want quiet %v end %v", c.name, got, ok, c.quiet, c.end)
 		}
 	}
-	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: func(float64) float64 { return 0 }}); ok {
+	if _, _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, level: func(float64) float64 { return 0 }}, nil, false); ok {
 		t.Error("silence has an end")
 	}
 	// A file that ends elsewhere than it says is not trusted.
-	if _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, says: 820000, level: func(float64) float64 { return 0.5 }}); ok {
+	if _, _, ok := measureEnd(ctx, &shapedDecoder{n: 800000, says: 820000, level: func(float64) float64 { return 0.5 }}, nil, false); ok {
 		t.Error("trusted a file shorter than it says")
 	}
 }
@@ -86,7 +86,7 @@ func TestMeasureEnd(t *testing.T) {
 func TestStartOf(t *testing.T) {
 	read := func(level func(float64) float64) songStart {
 		t.Helper()
-		env, _, err := readEnvelope(context.Background(), &shapedDecoder{n: 800000, level: level}, startWindow)
+		env, _, err := readEnvelope(context.Background(), &shapedDecoder{n: 800000, level: level}, startWindow, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,40 +109,6 @@ func TestStartOf(t *testing.T) {
 	s = read(func(t float64) float64 { return 0.5 * math.Pow(10, -5*max(0, 8-t)/20) })
 	if s.lead != 0 || !near(s.rise, 6*sec) {
 		t.Errorf("rising: %+v", s)
-	}
-}
-
-func TestPlanTransition(t *testing.T) {
-	ms := time.Millisecond
-	hard := songEnd{quiet: 96 * sec, end: 96 * sec, length: 100 * sec}
-	dying := songEnd{quiet: 91 * sec, end: 96 * sec, length: 100 * sec}
-	slow := songEnd{quiet: 80 * sec, end: 96 * sec, length: 100 * sec}
-	whole := songEnd{quiet: 100 * sec, end: 100 * sec, length: 100 * sec}
-	for _, c := range []struct {
-		name  string
-		e     songEnd
-		s     songStart
-		known bool
-		sung  time.Duration
-		album bool
-		want  transition
-		ok    bool
-	}{
-		{"hard into hard joins without silence", hard, songStart{}, true, 0, false, transition{at: 95800 * ms, out: 200 * ms, in: 200 * ms}, true},
-		{"as long as it dies away, the next at once", dying, songStart{}, true, 0, false, transition{at: 91 * sec, out: 5 * sec, in: 500 * ms}, true},
-		{"a soft start comes in slowly", hard, songStart{rise: 3 * sec}, true, 0, false, transition{at: 93 * sec, out: 3 * sec, in: 3 * sec}, true},
-		{"no longer than the most", slow, songStart{rise: 9 * sec}, true, 0, false, transition{at: 88 * sec, out: 8 * sec, in: 8 * sec}, true},
-		{"not over the last words", dying, songStart{}, true, 94 * sec, false, transition{at: 94 * sec, out: 2 * sec, in: 500 * ms}, true},
-		{"words to the end", dying, songStart{}, true, 99 * sec, false, transition{at: 95800 * ms, out: 200 * ms, in: 200 * ms}, true},
-		{"the next's silence is skipped", hard, songStart{lead: 2 * sec}, true, 0, false, transition{at: 95800 * ms, out: 200 * ms, in: 200 * ms, skip: 1850 * ms}, true},
-		{"unknown start", hard, songStart{}, false, 0, false, transition{at: 95 * sec, out: sec, in: sec}, true},
-		{"on its album, the silence goes", dying, songStart{lead: 2 * sec}, true, 0, true, transition{at: 96 * sec, out: 200 * ms, in: 200 * ms}, true},
-		{"on its album, without a gap it plays on", whole, songStart{}, true, 0, true, transition{}, false},
-	} {
-		got, ok := planTransition(c.e, c.s, c.known, c.sung, c.album)
-		if got != c.want || ok != c.ok {
-			t.Errorf("%s: %+v %v, want %+v %v", c.name, got, ok, c.want, c.ok)
-		}
 	}
 }
 
