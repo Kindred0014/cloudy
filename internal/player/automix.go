@@ -365,11 +365,12 @@ type shape struct {
 	style    style
 	key      keyRel
 	tempo    tempoRel
-	together float64    // the share of the join both are held at one level
-	bands    bool       // the low, middle and top cross each on their own
-	sweep    bool       // the song ending's top is filtered away as it goes
-	tilt     [2]float64 // the next song's middle and top at first, in dB
-	echo     bool       // the song ending is thrown into an echo as it goes
-	stretch  float64    // the speed the song ending plays at, 1 for none
+	together float64       // the share of the join both are held at one level
+	bands    bool          // the low, middle and top cross each on their own
+	sweep    bool          // the song ending's top is filtered away as it goes
+	tilt     [2]float64    // the next song's middle and top at first, in dB
+	echo     bool          // the song ending is thrown into an echo as it goes
+	stretch  float64       // the speed the song ending plays at, 1 for none
+	beat     time.Duration // of the song ending, before it is bent; 0 unknown
 	why      string
 }

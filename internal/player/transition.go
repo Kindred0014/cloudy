@@ -369,6 +369,7 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	if bpm > 0 {
 		beat = time.Duration(60 / bpm * float64(time.Second))
 	}
+	m.beat = beat
 	out, outOK := e.edge.gridNear(end)
 
 	if c.style == beatCut {
@@ -383,7 +384,7 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 			}
 		}
 		if cut-cutFade < now {
-			return plainEnd(e, m, s, known), true
+			return plainEnd(e, m, s, known, now), true
 		}
 		t := transition{at: cut - cutFade, out: cutFade, in: cutFade, shape: m}
 		if known {
@@ -406,7 +407,7 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	ceiling := min(mostMix, end/4, voice, left)
 	d := quantise(min(want, ceiling), beat, ceiling)
 	if d < leastMix {
-		return plainEnd(e, m, s, known), true
+		return plainEnd(e, m, s, known, now), true
 	}
 	if known {
 		m.tilt = c.tilt
@@ -428,7 +429,11 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 			at = b
 		}
 	}
-	t := transition{at: at, out: d, in: d, shape: m}
+	// The song ending bent plays the join's beats faster or slower: as
+	// heard, the join is as much shorter or longer, and still ends with
+	// its sound.
+	heard := time.Duration(float64(d) / m.stretch)
+	t := transition{at: at, out: heard, in: heard, shape: m}
 	if known {
 		// Past the next song's silence, then on to the beat of it that lands
 		// on the next beat of the song ending, as fast as that plays.
@@ -444,12 +449,23 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	return t, true
 }
 
-// plainEnd is the join of a song that leaves no room for one: on from the
-// end of its sound, without the silence after, or the next one's before.
-func plainEnd(e songEnd, m shape, s songStart, known bool) transition {
+// plainEnd is the join of a song that leaves no room for the one chosen:
+// an even fade up to the end of its sound, as long as there is room for,
+// or none, on from the end of it; without the silence after, or the next
+// one's before. A cut with an echo stays thrown.
+func plainEnd(e songEnd, m shape, s songStart, known bool, now time.Duration) transition {
+	echo := m.echo && m.style == beatCut
 	m.style, m.together, m.bands, m.sweep, m.tilt, m.stretch = plainBlend, 0, false, false, [2]float64{}, 1
-	m.why += "; no room to join, so on at the end of its sound"
-	t := transition{at: max(0, e.end-hardOverlap), out: hardOverlap, in: hardOverlap, shape: m}
+	m.echo = echo
+	d := min(plainFade, e.end/4, max(0, e.end-now))
+	t := transition{at: e.end - d, out: d, in: d, shape: m}
+	if d < leastMix {
+		m.echo = false
+		m.why += "; no room to join, so on at the end of its sound"
+		t = transition{at: max(0, e.end-hardOverlap), out: hardOverlap, in: hardOverlap, shape: m}
+	} else {
+		t.shape.why += "; no room to join as chosen, so an even fade"
+	}
 	if known {
 		t.skip = min(maxTail, max(0, s.lead-entryMargin))
 	}
@@ -521,7 +537,7 @@ func (p *Player) smartEnd(at int) bool {
 	// Its end set to fade out well before the frames are decoded; the
 	// next comes in under it a moment before, lined up on the frame.
 	if !p.isArmed() {
-		p.arm(t.at, t.out)
+		p.arm(t.at, t.out, &t.shape)
 	}
 	if !p.due(t.at-crossLead) || !n.ready() || n.err != nil {
 		return true

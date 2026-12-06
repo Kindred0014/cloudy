@@ -1174,6 +1174,7 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	// again too, its overlap dipping for a moment, rather than play a
 	// track of a higher rate below it. A shared output ignores it.
 	audio.SetRate(shaped.SampleRate())
+	dk.st = p.stretcher
 	p.deck, p.armed = dk, nil
 	p.out = audio.NewPlayer(dk)
 	// Coming in under the one before, its deck brings it in on the frame
@@ -1207,7 +1208,7 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 		p.pending = 0
 	}
 	if cw != nil {
-		dk.shape(dk.frame(start), dk.frames(crossIn), powerIn)
+		dk.comeIn(dk.frame(start), dk.frames(crossIn), cw.join)
 	}
 	if p.playing {
 		if cw != nil {

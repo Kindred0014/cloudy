@@ -1,6 +1,7 @@
 package player
 
 import (
+	"io"
 	"math"
 	"sync"
 	"time"
@@ -19,10 +20,26 @@ import (
 type deck struct {
 	audio.Decoder
 	rate float64
+	st   *stretch // what bends the track's speed, nil for none
 
-	mu  sync.Mutex
-	pos int64  // the frame read next
-	env *curve // the gain, nil for 1
+	mu   sync.Mutex
+	pos  int64     // the frame read next
+	env  *curve    // the gain, nil for 1
+	tone *bandTone // the low, middle and top through a join, nil for none
+	echo *throw    // the track thrown into an echo as it goes, nil for none
+	pre  []float32
+}
+
+// A deckMix is how a deck is shaped through a join: its gain, and its regions
+// with tones, over n frames from frame from; thrown into an echo repeat
+// apart as it is taken away, at frame from+n, if repeat is not 0; and
+// played at speed from frame from on.
+type deckMix struct {
+	from, n int64
+	gain    func(float64) float64
+	tones   [3]toneCurve
+	repeat  time.Duration
+	speed   float64
 }
 
 // A curve is a value over the frames of a track: f at the share of the way
@@ -68,11 +85,35 @@ func (d *deck) shape(from, n int64, f func(float64) float64) {
 	d.env = &curve{from: from, n: n, f: f}
 }
 
-// unshape puts the gain back to 1, from the next frame read.
+// join shapes the deck as m says. A join whose start was already read
+// starts with the next frame read instead, all of it later by as much.
+func (d *deck) join(m deckMix) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	from := max(m.from, d.pos)
+	d.env = &curve{from: from, n: m.n, f: m.gain}
+	d.tone = nil
+	if m.tones[0] != nil || m.tones[1] != nil || m.tones[2] != nil {
+		d.tone = newTone(d.rate, from, m.n, m.tones)
+	}
+	d.echo = nil
+	if m.repeat > 0 {
+		d.echo = newThrow(d.rate, from+m.n, m.repeat)
+	}
+	if d.st != nil && m.speed > 0 && m.speed != 1 {
+		d.st.bend(from, m.speed)
+	}
+}
+
+// unshape puts the gain back to 1, the regions as they are and the speed,
+// if not yet bent, from the next frame read.
 func (d *deck) unshape() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.env = nil
+	d.env, d.tone, d.echo = nil, nil, nil
+	if d.st != nil {
+		d.st.unbend()
+	}
 }
 
 // gainAt is the gain at frame, for tests and to tell where a curve stands.
@@ -90,6 +131,13 @@ func (d *deck) Read(dst []float32) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	frames := n / 2
+	if t := d.tone; t != nil {
+		t.run(dst[:2*frames], d.pos)
+	}
+	echo := d.echo != nil && d.echo.active(d.pos, frames)
+	if echo {
+		d.pre = append(d.pre[:0], dst[:2*frames]...)
+	}
 	if env := d.env; env != nil {
 		for i := range frames {
 			g := float32(env.at(d.pos + int64(i)))
@@ -97,13 +145,32 @@ func (d *deck) Read(dst []float32) (int, error) {
 			dst[2*i+1] *= g
 		}
 	}
+	if echo {
+		d.echo.run(dst[:2*frames], d.pre, d.pos)
+	}
 	d.pos += int64(frames)
+	if e := d.echo; e != nil && d.pos > e.open && d.pos < e.rung && (err == io.EOF || n == 0 && err == nil) {
+		// The track is over, and its echo rings on after it.
+		k := min(int64(len(dst)/2-frames), e.rung-d.pos)
+		ring := dst[2*frames : 2*(int64(frames)+k)]
+		clear(ring)
+		d.pre = append(d.pre[:0], ring...)
+		e.run(ring, d.pre, d.pos)
+		d.pos += k
+		n += int(2 * k)
+		if d.pos < e.rung {
+			err = nil
+		}
+	}
 	return n, err
 }
 
 func (d *deck) SetPosition(frame int64) error {
 	d.mu.Lock()
 	d.pos = frame
+	if e := d.echo; e != nil {
+		clear(e.line)
+	}
 	d.mu.Unlock()
 	return d.Decoder.SetPosition(frame)
 }
