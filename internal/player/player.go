@@ -136,8 +136,10 @@ type Player struct {
 	endFade    int           // the load whose end fades, once
 	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
-	crossNext  bool          // the next track fades in under the one before, in power
-	crossing   bool          // the track loading fades in under the one before, in power
+	crossNext  *crossing     // the next track comes in under the one before
+	crossing   *crossing     // the track loading comes in under the one before
+	deck       *deck         // the last of the sound of the track playing
+	armed      *armed        // the end of the track playing, set to fade out
 	tail       *tail         // the track before, fading out under this one
 
 	lyrics       []lyrics.Line
@@ -748,6 +750,9 @@ func (p *Player) Seek(t time.Duration) {
 		p.pending = t
 		return
 	}
+	// Moved, it plays on as it is: an end set to fade out, or a beginning
+	// fading in, was of where it was.
+	p.disarm()
 	// Back from where this track was fading out at its end: it plays on.
 	if p.endFade == p.gen {
 		p.endFade, p.fadeInNext = 0, 0
@@ -1015,7 +1020,7 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 	level := p.level()
 	pre := p.takePreload(at, level, from, retries)
 	crossIn, overlaps := p.fadeInNext, p.crossNext
-	p.fadeInNext, p.crossNext = 0, false
+	p.fadeInNext, p.crossNext = 0, nil
 	if pre != nil && from == 0 {
 		from = p.startAt
 	}
@@ -1163,20 +1168,27 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	p.stretcher = newStretch(checked, p.speedOf(&t))
 	p.curSpeed = p.stretcher.speed
 	shaped := newShaper(p.stretcher, &p.fx, &p.fxGlide)
+	dk := newDeck(shaped)
 	// An output that has its device to itself plays at the track's rate,
 	// opening again where it changes: one crossfading from another opens
 	// again too, its overlap dipping for a moment, rather than play a
 	// track of a higher rate below it. A shared output ignores it.
 	audio.SetRate(shaped.SampleRate())
-	p.out = audio.NewPlayer(shaped)
-	// From its middle, as a session picked up again, it fades in, as it
-	// does fading into another.
+	p.deck, p.armed = dk, nil
+	p.out = audio.NewPlayer(dk)
+	// Coming in under the one before, its deck brings it in on the frame
+	// planned; from its middle, as a session picked up again, it fades
+	// in, as it does with no song to come in under.
+	cw := p.crossing
+	p.crossing = nil
+	if crossIn <= 0 {
+		cw = nil
+	}
 	level := 1.0
-	if p.pending > 0 || crossIn > 0 {
+	if (p.pending > 0 || crossIn > 0) && cw == nil {
 		level = 0
 	}
-	crossed := crossIn > 0
-	if !crossed {
+	if crossIn <= 0 {
 		crossIn = fadeIn
 	}
 	p.fade.attach(p.out, level)
@@ -1188,15 +1200,20 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 			}
 		})
 	})
+	var start time.Duration
 	if p.pending > 0 {
-		p.out.Seek(p.heard(p.pending))
+		start = p.heard(p.pending)
+		p.out.Seek(start)
 		p.pending = 0
 	}
+	if cw != nil {
+		dk.shape(dk.frame(start), dk.frames(crossIn), powerIn)
+	}
 	if p.playing {
-		p.out.Play()
-		if crossed && p.crossing {
-			p.fade.cross(1, crossIn, nil)
+		if cw != nil {
+			p.out.PlayWith(cw.with, cw.frame)
 		} else {
+			p.out.Play()
 			p.fade.fade(1, crossIn, nil)
 		}
 	}

@@ -274,17 +274,3 @@ func TestSmartRoundAgain(t *testing.T) {
 		t.Fatal("went round twice")
 	}
 }
-
-// Two songs crossing even in power are together as loud as either.
-func TestCrossIsEvenInPower(t *testing.T) {
-	now := time.Now()
-	out := fader{from: 1, to: 0, start: now, dur: time.Second, power: true}
-	in := fader{from: 0, to: 1, start: now, dur: time.Second, power: true}
-	for i := range 11 {
-		at := now.Add(time.Duration(i) * 100 * time.Millisecond)
-		a, b := out.level(at), in.level(at)
-		if p := a*a + b*b; math.Abs(p-1) > 1e-9 {
-			t.Errorf("after %d00 ms: power %v", i, p)
-		}
-	}
-}

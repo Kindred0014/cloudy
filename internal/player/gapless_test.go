@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -104,8 +105,8 @@ func TestCrossfadeOverlaps(t *testing.T) {
 	if p.tail == nil || p.tail.out == nil {
 		t.Fatal("the song before does not fade out under the next")
 	}
-	if lvl := p.fade.level(time.Now()); lvl > 0.1 {
-		t.Fatalf("next song starts at level %v, not faded in", lvl)
+	if g := p.deck.gainAt(0); g > 0.01 {
+		t.Fatalf("next song starts at gain %v, not faded in", g)
 	}
 	// Pausing cuts the tail.
 	p.TogglePlay()
@@ -157,12 +158,22 @@ func TestCrossfadeIsEvenInPower(t *testing.T) {
 	p.Crossfade = func() time.Duration { return 3 * time.Second }
 	p.nearEnd(10 * time.Second)
 	waitPreload(t, p, ch)
+	out := p.deck
 	p.nearEnd(2 * time.Second)
-	if p.tail == nil {
+	if p.tail == nil || p.deck == out {
 		t.Fatal("no tail fading out")
 	}
-	if !p.tail.fade.power || !p.fade.power {
-		t.Fatalf("not even in power: out %v, in %v", p.tail.fade.power, p.fade.power)
+	in := p.deck
+	from := out.frame(p.tail.out.Duration() - 3*time.Second)
+	for i := range 11 {
+		a := out.gainAt(from + out.frames(time.Duration(i)*300*time.Millisecond))
+		b := in.gainAt(in.frames(time.Duration(i) * 300 * time.Millisecond))
+		if pw := a*a + b*b; math.Abs(pw-1) > 1e-3 {
+			t.Fatalf("at %d0%%: out %v, in %v, power %v", i, a, b, pw)
+		}
+	}
+	if g := out.gainAt(from + out.frames(3*time.Second)); g > 1e-6 {
+		t.Fatalf("the tail ends at %v, not gone", g)
 	}
 }
 

@@ -371,7 +371,15 @@ func (p *Player) smartEnd(at int) bool {
 	t, ok := planTransition(e.v, start, known, sung, nextOnAlbum(p.track, &next))
 	// Not in yet, the next starts as soon as it is, over what is left of
 	// the end.
-	if !ok || !p.due(t.at) || !n.ready() || n.err != nil {
+	if !ok || !p.due(t.at-armLead) {
+		return true
+	}
+	// Its end set to fade out well before the frames are decoded; the
+	// next comes in under it a moment before, lined up on the frame.
+	if !p.isArmed() {
+		p.arm(t.at, t.out)
+	}
+	if !p.due(t.at-crossLead) || !n.ready() || n.err != nil {
 		return true
 	}
 	if n.info != nil && n.info.Path != "" {
@@ -381,10 +389,8 @@ func (p *Player) smartEnd(at int) bool {
 			t.skip = 0
 		}
 	}
-	if left := e.v.end - p.Position(); left < t.out {
-		t.out = max(hardOverlap, left)
-		t.in = min(t.in, t.out)
-	}
+	t.out = p.armed.d
+	t.in = min(t.in, t.out)
 	p.endFade = p.gen
 	p.startAt = t.skip
 	p.crossTo(at, t.out, t.in)

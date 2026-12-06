@@ -393,7 +393,15 @@ func (p *Player) nearEnd(left time.Duration) {
 	if d = fadeRoom(d, p.Duration(), next.Length()); d <= 0 {
 		return
 	}
-	if left > d || p.endFade == p.gen {
+	if left > d+armLead || p.endFade == p.gen {
+		return
+	}
+	// Its end set to fade out, well before the frames are decoded; the
+	// next comes in under it a moment before, lined up on the frame.
+	if !p.isArmed() {
+		p.arm(p.out.Duration()-d, d)
+	}
+	if left > d+crossLead {
 		return
 	}
 	p.endFade = p.gen
@@ -401,11 +409,55 @@ func (p *Player) nearEnd(left time.Duration) {
 		p.crossTo(at, d, d)
 		return
 	}
-	// The next is not in yet: this one fades out as it ends, the next in
-	// as it starts.
-	p.fade.fade(0, left, nil)
+	// The next is not in yet: this one fades out as it ends, as its end
+	// is set to, the next in as it starts.
 	p.fadeInNext = d
-	p.crossNext = false
+	p.crossNext = nil
+}
+
+// How long before a crossing the end of the track playing is set to fade
+// out: more than the second the audio player decodes ahead. And how long
+// before it the next is loaded to come in: enough to open what was
+// preloaded and decode its first frames, which PlayWith then starts on
+// the frame planned.
+const (
+	armLead   = 2500 * time.Millisecond
+	crossLead = 500 * time.Millisecond
+)
+
+// An armed end is the track playing set to fade out from at, over d, of
+// its load gen.
+type armed struct {
+	gen   int
+	at, d time.Duration
+}
+
+// A crossing is a track coming in under another: from the moment that
+// one reaches frame of its deck.
+type crossing struct {
+	with  *audio.Player
+	frame int64
+}
+
+// isArmed reports whether the end of the track playing is set to fade.
+func (p *Player) isArmed() bool { return p.armed != nil && p.armed.gen == p.gen }
+
+// arm sets the track playing to fade out from at, over d, in power.
+func (p *Player) arm(at, d time.Duration) {
+	if p.deck == nil {
+		return
+	}
+	p.deck.shape(p.deck.frame(at), p.deck.frames(d), powerOut)
+	p.armed = &armed{gen: p.gen, at: at, d: d}
+}
+
+// disarm lets the track playing play on as it is: no end set to fade, no
+// beginning fading in.
+func (p *Player) disarm() {
+	p.armed = nil
+	if p.deck != nil {
+		p.deck.unshape()
+	}
 }
 
 // A tail is a track faded out on its own, under the next fading in.
@@ -417,6 +469,8 @@ type tail struct {
 
 // close stops the tail's player and its download.
 func (t *tail) close() {
+	// Alone again, the track playing cannot pass full scale on its own.
+	audio.SetSoftClip(false)
 	t.out.Pause()
 	s, out := t.s, t.out
 	time.AfterFunc(100*time.Millisecond, func() {
@@ -432,22 +486,31 @@ func (t *tail) close() {
 // the one playing fades out under it over d.
 func (p *Player) crossTo(at int, d, in time.Duration) {
 	p.tellListened(true)
+	if !p.isArmed() {
+		// Late: it fades from the next frame decoded.
+		p.arm(p.out.Position(), d)
+	}
+	a, dk := p.armed, p.deck
 	out, s := p.out, p.stream
 	level, gain := p.fade.detach()
-	p.out, p.stream = nil, nil
+	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
 	p.fadeInNext = in
-	p.crossNext = true
+	p.crossNext = &crossing{with: out, frame: dk.frame(a.at)}
 	p.loadAttempt(at, 0, true, 0, 1, 0)
+	// Two songs together may pass full scale where neither does alone.
+	audio.SetSoftClip(true)
 	t := &tail{out: out, s: s}
 	t.fade.gain = gain
 	t.fade.attach(out, level)
 	p.tail = t
-	t.fade.cross(0, d, func() {
+	// Its deck takes it down; it goes once that is done.
+	left := a.at + a.d - out.Position() + 200*time.Millisecond
+	time.AfterFunc(max(left, 0), func() {
 		p.post(func() {
 			if p.tail == t {
 				p.tail = nil
+				t.close()
 			}
-			t.close()
 		})
 	})
 }

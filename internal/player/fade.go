@@ -27,8 +27,7 @@ type fader struct {
 	to    float64
 	start time.Time
 	dur   time.Duration
-	power bool // the fade is even in power, not in level (cross)
-	gen   int  // counts fades, to stop the goroutine of one overtaken
+	gen   int // counts fades, to stop the goroutine of one overtaken
 
 	// A change of gain glides from gainFrom to gain over gainDur.
 	gainFrom  float64
@@ -55,11 +54,7 @@ func (f *fader) level(now time.Time) float64 {
 	if f.dur > 0 {
 		t = min(1, now.Sub(f.start).Seconds()/f.dur.Seconds())
 	}
-	t = 0.5 - 0.5*math.Cos(math.Pi*t)
-	if f.power {
-		return math.Sqrt(f.from*f.from + (f.to*f.to-f.from*f.from)*t)
-	}
-	return f.from + (f.to-f.from)*t
+	return f.from + (f.to-f.from)*(0.5-0.5*math.Cos(math.Pi*t))
 }
 
 func (f *fader) apply(now time.Time) {
@@ -139,16 +134,6 @@ func (f *fader) silent() bool {
 // fade ramps the level from where it is to to, over d at most, then calls
 // done on its goroutine, unless another fade overtook it.
 func (f *fader) fade(to float64, d time.Duration, done func()) {
-	f.ramp(to, d, false, done)
-}
-
-// cross is fade, even in power: one song fading out as another fades in so
-// stay together as loud as either, where in level they dip in the middle.
-func (f *fader) cross(to float64, d time.Duration, done func()) {
-	f.ramp(to, d, true, done)
-}
-
-func (f *fader) ramp(to float64, d time.Duration, power bool, done func()) {
 	f.mu.Lock()
 	now := time.Now()
 	from := f.level(now)
@@ -158,7 +143,7 @@ func (f *fader) ramp(to float64, d time.Duration, power bool, done func()) {
 	if span := math.Abs(to - from); span < 1 {
 		d = time.Duration(float64(d) * span)
 	}
-	f.from, f.to, f.start, f.dur, f.power = from, to, now, d, power
+	f.from, f.to, f.start, f.dur = from, to, now, d
 	f.mu.Unlock()
 	go func() {
 		tick := time.NewTicker(8 * time.Millisecond)
