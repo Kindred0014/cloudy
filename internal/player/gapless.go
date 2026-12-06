@@ -458,7 +458,11 @@ func (p *Player) arm(at, d time.Duration, join *shape) {
 		return
 	}
 	m := deckMix{from: dk.frame(at), n: dk.frames(d), gain: powerOut, speed: 1}
-	if join != nil {
+	if join != nil && join.stems {
+		// The stems hand over; the deck plays whole to the join's end.
+		m.gain = stemsOut
+		m.speed = join.stretch
+	} else if join != nil {
 		m.gain = joinOut(join.together)
 		m.tones, _ = joinTones(*join)
 		m.speed = join.stretch
@@ -482,7 +486,9 @@ func bentBeat(j *shape) time.Duration {
 // the join of the crossing says, or in power.
 func (dk *deck) comeIn(from, n int64, join *shape) {
 	m := deckMix{from: from, n: n, gain: powerIn, speed: 1}
-	if join != nil {
+	if join != nil && join.stems {
+		m.gain = stemsIn
+	} else if join != nil {
 		m.gain = joinIn(join.together)
 		_, m.tones = joinTones(*join)
 	}

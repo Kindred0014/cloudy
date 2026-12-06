@@ -73,12 +73,15 @@ func layerRead(song []float32, rate int, p *stemPlan) []float32 {
 	return out
 }
 
+// far is a handover long done: the next song all in.
+var far = handover{swap: -10, bassAt: -10, vocalIn: -10, exit: vocalExit{from: -10, to: -9}}
+
 // Where the plan keeps every stem at full, the song comes out as it went
 // in, to the sample: the other is the song less the three.
 func TestStemLayerPassesSongWhole(t *testing.T) {
 	const rate, n = 8000, 16000
 	song, _, w := stemSong(t, n, rate)
-	p := &stemPlan{w: w, from: 4000, n: 8000, cross: 1 << 40, voice: 1 << 40, out: true, until: n, swap: 48, vfade: 240}
+	p := &stemPlan{w: w, from: 0, perSec: rate, wall: 1, h: far, until: n}
 	out := layerRead(song, rate, p)
 	for i := range song {
 		if math.Abs(float64(out[i]-song[i])) > 1e-6 {
@@ -87,38 +90,38 @@ func TestStemLayerPassesSongWhole(t *testing.T) {
 	}
 }
 
-// Past the swap the ending song has no drums and no bass, and past the
-// vocals' exit no vocals, the rest as it was; before, it is whole.
+// The next song comes in stem by stem: the other rising to the swap, the
+// drums at it, the vocals and the bass after.
 func TestStemLayerSwaps(t *testing.T) {
-	const rate, n = 8000, 16000
+	const rate, n = 8000, 40000
 	song, stems, w := stemSong(t, n, rate)
-	p := &stemPlan{w: w, from: 2000, n: 12000, cross: 6000, voice: 9000, out: true, until: n, swap: 48, vfade: 240}
+	h := handover{swap: 2, bassAt: 3, vocalIn: 2.5}
+	p := &stemPlan{w: w, from: 0, perSec: rate, wall: 4.5, h: h, until: n}
 	out := layerRead(song, rate, p)
-	near := func(i int64, want float64) {
+	near := func(i int64, d, b, o, v float64) {
 		t.Helper()
+		other := float64(song[2*i] - stems[0][i] - stems[2][i] - stems[4][i])
+		want := d*float64(stems[0][i]) + b*float64(stems[2][i]) + o*other + v*float64(stems[4][i])
 		if got := float64(out[2*i]); math.Abs(got-want) > 1e-5 {
 			t.Fatalf("frame %d: %v, want %v", i, got, want)
 		}
 	}
-	for _, i := range []int64{100, 2500, 5999} {
-		near(i, float64(song[2*i]))
-	}
-	for _, i := range []int64{6100, 7000, 8999} {
-		near(i, float64(song[2*i]-stems[0][i]-stems[2][i]))
-	}
-	for _, i := range []int64{9300, 12000} {
-		near(i, float64(song[2*i]-stems[0][i]-stems[2][i]-stems[4][i]))
-	}
+	near(4000, 0, 0, 0, 0)                              // 0.5 s: none yet
+	near(12000, 0, 0, math.Sin(0.7/1.2*math.Pi/2), 0)   // the other from 0.8 s
+	near(15000, 0, 0, math.Sin(1.075/1.2*math.Pi/2), 0) // just before the swap
+	near(17000, 1, 0, 1, 0)                             // after it
+	near(21000, 1, 0, 1, math.Sin(0.125/0.5*math.Pi/2))
+	near(30000, 1, 1, 1, 1)
 }
 
-// Out of its window the layer leaves the song alone, and it lets the
-// stems go once the plan is over.
+// The song ending is silent past its window, until the plan lets go, and
+// out of its window before the layer leaves it alone.
 func TestStemLayerOutsideWindow(t *testing.T) {
 	const rate, n = 8000, 16000
 	song, _, w := stemSong(t, n, rate)
 	w.from, w.n = 4000, 6000 // stems of frames 4000-10000 only
 	l := newStemLayer(&pcmDecoder{pcm: song, rate: rate})
-	l.use(&stemPlan{w: w, from: 5000, n: 4000, cross: 5000, voice: 5000, out: true, until: 9000, swap: 48, vfade: 240})
+	l.use(&stemPlan{w: w, from: 5000, perSec: rate, wall: 0.6, out: true, h: far, until: 11000})
 	buf := make([]float32, 2*n)
 	l.Read(buf)
 	for _, i := range []int{100, 3999, 12000} {
@@ -126,74 +129,119 @@ func TestStemLayerOutsideWindow(t *testing.T) {
 			t.Errorf("frame %d changed outside the window", i)
 		}
 	}
+	for _, i := range []int{10000, 10999} {
+		if buf[2*i] != 0 {
+			t.Errorf("frame %d sounds past the ending window", i)
+		}
+	}
 	if l.plan != nil || l.f != nil {
 		t.Error("the plan kept after it ended")
 	}
 }
 
-// The vocals leave at their first long pause before the swap; with none,
-// at the swap, or sung out to the end of a note held across it.
-func TestVocalExit(t *testing.T) {
-	const rate = 1000
-	w := &stemWindow{Stems: automix.Stems{Hop: 20}, n: 10000, rate: rate}
-	sing := func(level float32, from, to int) {
-		for i := from / 20; i < to/20; i++ {
-			w.Vocal[i] = level
+// cells is an envelope of n cells at level, with the stretches of
+// from-to seconds at other levels.
+func cells(n int, level float64, at ...float64) []float64 {
+	e := make([]float64, n)
+	for i := range e {
+		e[i] = level
+	}
+	for k := 0; k+2 < len(at); k += 3 {
+		for i := int(math.Round(at[k] / cellSec)); i < int(math.Round(at[k+1]/cellSec)) && i < n; i++ {
+			e[i] = at[k+2]
 		}
 	}
-	reset := func() {
-		w.Vocal = make([]float32, 500)
-		sing(-80, 0, 10000)
+	return e
+}
+
+// A held note is the last stretch of 1.2 s or more within 7 dB of its peak
+// over the rest floor.
+func TestFindSustain(t *testing.T) {
+	mix := cells(200, 1)
+	if s := findSustain(cells(200, 0.001), mix); s != nil {
+		t.Errorf("silence held: %+v", s)
 	}
-	reset()
-	if got := vocalExit(w, 0, 10000, 5000, true, rate); got != 5000 {
-		t.Errorf("no vocals: %d, want the swap", got)
+	// 1 s, too short; then 0.5 at 3-5 s; then 1 s and 10 dB under it 0.5 s.
+	v := cells(200, 0.001, 1, 2, 0.5, 3, 5, 0.5, 6, 7, 0.5, 7, 7.5, 0.15)
+	s := findSustain(v, mix)
+	if s == nil || math.Abs(s.from-3) > 1e-9 || math.Abs(s.to-5) > 1e-9 {
+		t.Fatalf("held %+v, want 3-5 s", s)
 	}
-	sing(-10, 0, 10000)
-	sing(-60, 3000, 3100) // too short
-	sing(-60, 4000, 4400)
-	if got := vocalExit(w, 0, 10000, 5000, false, rate); got != 4000 {
-		t.Errorf("pause: %d, want 4000", got)
-	}
-	reset()
-	sing(-10, 0, 7000)
-	if got := vocalExit(w, 0, 10000, 5000, false, rate); got != 5000 {
-		t.Errorf("no pause: %d, want the swap", got)
-	}
-	if got := vocalExit(w, 0, 10000, 5000, true, rate); got != 7000 {
-		t.Errorf("held: %d, want the note's end at 7000", got)
+	if math.Abs(s.holdDB-ratioDB(0.5)) > 1e-9 {
+		t.Errorf("held at %v dB", s.holdDB)
 	}
 }
 
-// The next song's vocals come in after the ending one's have left, and
-// neither plan is made where a window does not hold its side.
+// The vocals leave in their last rest before hardEnd, over longer the
+// softer it is; with none, they recede; a note held across hardEnd is
+// ridden out, unless the keys clash.
+func TestPlanVocalExit(t *testing.T) {
+	mix := cells(200, 1)                // 10 s
+	sung := cells(200, 0.5, 4, 5, 0.01) // a rest of -40 dB at 4-5 s
+	e := planVocalExit(sung, mix, 8, 1, true)
+	if e.kind != exitRest || math.Abs(e.from-4.5) > 1e-9 {
+		t.Fatalf("exit %+v, want the rest's last half second, at 4.5 s", e)
+	}
+	// -40 dB is a third of the way from -45 to -30: 0.5 + 0.7/3 s.
+	if want := 4.5 + 0.5 + 0.7/3; math.Abs(e.to-want) > 1e-6 {
+		t.Errorf("leaves by %v, want %v", e.to, want)
+	}
+	e = planVocalExit(cells(200, 0.5), mix, 8, 1, true)
+	if e.kind != exitRecede || e.from != 1 || e.to != 8 {
+		t.Errorf("no rest: %+v", e)
+	}
+	held := cells(200, 0.5, 5, 9, 0.3, 9, 10, 0.001) // a note 5-9 s
+	if e = planVocalExit(held, mix, 8, 1, true); e.kind != exitRelease || math.Abs(e.from-9) > 1e-9 || math.Abs(e.to-9.5) > 1e-9 {
+		t.Errorf("held: %+v", e)
+	}
+	if e = planVocalExit(held, mix, 8, 1, false); e.kind == exitRelease {
+		t.Errorf("rode a note out over clashing keys: %+v", e)
+	}
+}
+
+// The drums swap on the bar line nearest 42% of the join, or nearer its
+// end; the bass a bar later; the next one's vocals a bar after the swap.
+func TestPlanHandover(t *testing.T) {
+	mix, vocals := cells(320, 1), cells(320, 0.5) // 16 s
+	h := planHandover(16, 2, 2, []float64{0.5, 2.5, 4.5, 6.5, 8.5, 10.5, 12.5, 14.5}, vocals, mix, false, true)
+	// 42% is 6.72 s; three bars from the end is 10 s: the nearer 10.5.
+	if h.swap != 10.5 || h.bassAt != 12.5 || h.vocalIn != 12.5 || h.dueAt != 12.5 {
+		t.Errorf("handover %+v", h)
+	}
+	if h.exit.kind != exitRecede || h.exit.from != 10.5 || h.exit.to != 13 {
+		t.Errorf("exit %+v", h.exit)
+	}
+	// No bar lines: the plain target.
+	if h = planHandover(16, 0, 0, nil, vocals, mix, false, true); math.Abs(h.swap-max(0.42*16, 16-3*4)) > 1e-9 {
+		t.Errorf("no bars: swap %v", h.swap)
+	}
+	// None waiting to sing: the vocals hold to the end.
+	if h = planHandover(16, 2, 2, nil, vocals, mix, false, false); h.vocalIn != 16 || h.exit.to != 16 {
+		t.Errorf("no one sings: %+v", h)
+	}
+}
+
+// Both sides are planned over the same join from their own frames, and
+// neither where a window does not hold its side.
 func TestPlanStems(t *testing.T) {
-	const rate = 1000
-	out := &stemWindow{Stems: automix.Stems{Hop: 20, Vocal: make([]float32, 1500)}, from: 0, n: 30000, rate: rate}
-	for i := range out.Vocal {
-		out.Vocal[i] = -10
-	}
-	for i := 21000 / 20; i < 21400/20; i++ {
-		out.Vocal[i] = -70
-	}
-	in := &stemWindow{Stems: automix.Stems{Hop: 20, Vocal: make([]float32, 1500)}, from: 0, n: 30000, rate: rate}
-	o, i := planStems(out, in, 20000, 8000, 1000, 8000, 0.5, false)
+	const rate, n = 1000, 30000
+	song, _, w := stemSong(t, n, rate)
+	w.pcm = song
+	in := &stemWindow{n: n, rate: rate}
+	o, i, h := planStems(stemSide{w, 20000, rate}, stemSide{in, 1000, rate}, 8, 2, 2, []float64{1, 3, 5, 7}, false)
 	if o == nil || i == nil {
 		t.Fatal("no plan")
 	}
-	if o.cross != 24000 || i.cross != 5000 || o.voice != 21000 {
-		t.Fatalf("cross %d / %d, voice %d", o.cross, i.cross, o.voice)
+	if !o.out || i.out || o.h != h || i.h != h || o.from != 20000 || i.from != 1000 || i.until != 9000 {
+		t.Errorf("plans %+v / %+v", o, i)
 	}
-	if i.voice < i.cross || float64(i.voice-1000)/8000 < float64(o.voice-20000)/8000 {
-		t.Errorf("the next vocals at %d, before the last left", i.voice)
-	}
-	if !o.sweep || i.sweep || !o.out || i.out {
-		t.Error("the sweep or the sides")
-	}
-	if o, _ := planStems(out, in, 25000, 8000, 1000, 8000, 0.5, false); o != nil {
+	if o, _, _ := planStems(stemSide{w, 25000, rate}, stemSide{in, 1000, rate}, 8, 2, 2, nil, false); o != nil {
 		t.Error("a plan past the ending window")
 	}
-	if o, _ := planStems(out, nil, 20000, 8000, 1000, 8000, 0.5, false); o != nil {
+	if o, _, _ := planStems(stemSide{w, 20000, rate}, stemSide{in, 25000, rate}, 8, 2, 2, nil, false); o != nil {
+		t.Error("a plan past the next one's window")
+	}
+	if o, _, _ := planStems(stemSide{w, 20000, rate}, stemSide{nil, 1000, rate}, 8, 2, 2, nil, false); o != nil {
 		t.Error("a plan without the next one's stems")
 	}
 }

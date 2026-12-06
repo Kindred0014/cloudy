@@ -637,6 +637,9 @@ func (p *Player) smartEnd(at int) bool {
 	}
 	t.out = p.armed.d
 	t.in = min(t.in, t.out)
+	if j := p.armed.join; j != nil && j.stems {
+		t.in = t.out // the stems lay both sides over the same join
+	}
 	p.endFade = p.gen
 	p.startAt = t.skip
 	p.crossTo(at, t.out, t.in)
