@@ -31,14 +31,17 @@ const HelperFlag = "--automix-helper"
 const idleExit = 60 * time.Second
 
 type request struct {
-	Op string `json:"op"` // "beats"
-	N  int    `json:"n"`  // samples that follow
+	Op   string `json:"op"`             // "beats" or "stems"
+	N    int    `json:"n"`              // samples that follow
+	Rate int    `json:"rate,omitempty"` // of stems' samples, two channels
+	Path string `json:"path,omitempty"` // where stems are written
 }
 
 type response struct {
-	Err  string `json:"err,omitempty"`
-	Grid *Grid  `json:"grid,omitempty"`
-	N    int    `json:"n"`
+	Err   string `json:"err,omitempty"`
+	Grid  *Grid  `json:"grid,omitempty"`
+	Stems *Stems `json:"stems,omitempty"`
+	N     int    `json:"n"`
 }
 
 // IsHelper reports whether args start the helper.
@@ -55,9 +58,13 @@ func Serve(args []string, in io.Reader, out io.Writer) error {
 	fmt.Sscan(args[4], &threads)
 	lowerPriority()
 	var beat *beatModel
+	var demucs *demucsModel
 	defer func() {
 		if beat != nil {
 			beat.close()
+		}
+		if demucs != nil {
+			demucs.close()
 		}
 	}()
 	r := bufio.NewReaderSize(in, 1<<20)
@@ -108,6 +115,23 @@ func Serve(args []string, in io.Reader, out io.Writer) error {
 				res.Err = err.Error()
 			} else {
 				res.Grid = &g
+			}
+		case "stems":
+			if demucs == nil {
+				var err error
+				if err = onnx.Load(lib); err == nil {
+					demucs, err = openDemucs(dir, threads)
+				}
+				if err != nil {
+					res.Err = err.Error()
+					break
+				}
+			}
+			s, err := demucs.stems(data, q.Rate, q.Path)
+			if err != nil {
+				res.Err = err.Error()
+			} else {
+				res.Stems = &s
 			}
 		default:
 			res.Err = "automix: unknown request " + q.Op

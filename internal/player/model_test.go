@@ -103,7 +103,7 @@ func TestMeasureEndHearsWithModel(t *testing.T) {
 		}
 		return 0.5
 	}}
-	e, ok := measureEnd(ctx, d, find)
+	e, _, ok := measureEnd(ctx, d, find, false)
 	if !ok || !e.edge.model || e.edge.bpm != 120 {
 		t.Fatalf("%v %+v", ok, e.edge)
 	}
@@ -116,7 +116,7 @@ func TestMeasureEndHearsWithModel(t *testing.T) {
 	}
 	fail := func(context.Context, []float32) (automix.Grid, error) { return automix.Grid{}, errors.New("no") }
 	d.pos = 0
-	if e, ok := measureEnd(ctx, d, fail); !ok || e.edge.model {
+	if e, _, ok := measureEnd(ctx, d, fail, false); !ok || e.edge.model {
 		t.Errorf("failed model taken: %+v", e.edge)
 	}
 }

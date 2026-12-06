@@ -372,5 +372,6 @@ type shape struct {
 	echo     bool          // the song ending is thrown into an echo as it goes
 	stretch  float64       // the speed the song ending plays at, 1 for none
 	beat     time.Duration // of the song ending, before it is bent; 0 unknown
+	stems    bool          // handed over voice by voice, the models' stems
 	why      string
 }

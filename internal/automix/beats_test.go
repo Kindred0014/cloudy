@@ -268,3 +268,28 @@ func TestAnalyzerRunsHelper(t *testing.T) {
 		t.Fatalf("not started again: %v", err)
 	}
 }
+
+// The helper parts stems too, writing them where it is told (HELPER_EXE,
+// ORT_LIB, DEMUCS_DIR).
+func TestAnalyzerPartsStems(t *testing.T) {
+	exe, lib, dir := os.Getenv("HELPER_EXE"), os.Getenv("ORT_LIB"), os.Getenv("DEMUCS_DIR")
+	if exe == "" || lib == "" || dir == "" {
+		t.Skip("HELPER_EXE, ORT_LIB and DEMUCS_DIR not set")
+	}
+	a := NewAnalyzer(exe, lib, dir)
+	defer a.Close()
+	mono := clicks(10, 120)
+	pcm := make([]float32, 0, 4*len(mono))
+	for _, v := range NewResampler(BeatRate, 1, 48000).Push(nil, mono) {
+		pcm = append(pcm, v, v)
+	}
+	path := filepath.Join(t.TempDir(), "a.stems")
+	s, err := a.Stems(t.Context(), pcm, 48000, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() != int64(len(pcm)/2*StemsPerFrame*2) || s.Path != path || len(s.Vocal) == 0 {
+		t.Fatalf("stems %v, file %v: %v", s.Path, fi, err)
+	}
+}

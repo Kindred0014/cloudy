@@ -3,6 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/egoist/mygo"
 
 	"netease-music-mygo/internal/automix"
 	"netease-music-mygo/internal/player"
@@ -27,6 +32,55 @@ var (
 type beatFinder interface {
 	Beats(ctx context.Context, mono []float32) (automix.Grid, error)
 	Close()
+}
+
+// A stemFinder parts a stretch of a song into its stems (automix.Analyzer).
+type stemFinder interface {
+	Stems(ctx context.Context, pcm []float32, rate int, path string) (automix.Stems, error)
+}
+
+// stemsKept is how many stem files stay in the cache: the two sides of the
+// transition coming and of the one before, which may still be playing.
+const stemsKept = 4
+
+// stemsDir is where the stems of the songs about to meet are written.
+func stemsDir() (string, error) {
+	dir, err := mygo.App.Path(mygo.PathCache)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "automix-stems"), nil
+}
+
+// stemsFor is the player's StemFinder on f: each stretch written under
+// dir by its key, the oldest files beyond stemsKept removed first.
+func stemsFor(f stemFinder, dir string) player.StemFinder {
+	return func(ctx context.Context, key string, pcm []float32, rate int) (automix.Stems, error) {
+		pruneStems(dir, stemsKept-1)
+		return f.Stems(ctx, pcm, rate, filepath.Join(dir, key+".stems"))
+	}
+}
+
+// pruneStems removes all but the keep newest stem files in dir.
+func pruneStems(dir string, keep int) {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type file struct {
+		path string
+		at   int64
+	}
+	var fs []file
+	for _, e := range es {
+		if i, err := e.Info(); err == nil && !e.IsDir() {
+			fs = append(fs, file{filepath.Join(dir, e.Name()), i.ModTime().UnixNano()})
+		}
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].at > fs[j].at })
+	for _, f := range fs[min(keep, len(fs)):] {
+		os.Remove(f.path)
+	}
 }
 
 // automixState is the models': whether they are installed or downloading,
@@ -84,10 +138,14 @@ func (a *app) useAutomix() {
 		st.finder.Close()
 		st.finder = nil
 	}
+	a.pl.Beats, a.pl.Stems = nil, nil
 	if st.finder != nil {
 		a.pl.Beats = player.BeatFinder(st.finder.Beats)
-	} else {
-		a.pl.Beats = nil
+		if sf, ok := st.finder.(stemFinder); ok {
+			if dir, err := stemsDir(); err == nil {
+				a.pl.Stems = stemsFor(sf, dir)
+			}
+		}
 	}
 }
 
@@ -158,8 +216,12 @@ func (a *app) deleteAutomix() {
 		return
 	}
 	captions := a.modelReady()
+	stems, _ := stemsDir()
 	go func() {
 		removeAutomix(dir)
+		if stems != "" {
+			os.RemoveAll(stems)
+		}
 		if !captions {
 			removeRuntime(dir)
 		}
@@ -194,7 +256,7 @@ func (a *app) automixRow(k *settingsKit, on bool) {
 		desc = "未下载，约 " + megabytes(size)
 	}
 	k.rowOf(settingRow{label: "完全体模型", desc: desc, keep: true, sub: true,
-		tip: "Beat This! 拍点模型：听出每一拍和每个小节从哪开始，让两首歌按小节对齐交接"}, func() {
+		tip: "Beat This! 拍点模型听出每一拍和每个小节从哪开始，让两首歌按小节对齐；HTDemucs 分轨模型把鼓、贝斯、人声分开，让它们各自交接"}, func() {
 		switch {
 		case !automixAvailable():
 		case m.downloading:

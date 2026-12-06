@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -132,5 +135,40 @@ func TestAutomixRowDownloads(t *testing.T) {
 	settle(tt)
 	if _, ok := tt.Find("完全体模型"); ok {
 		t.Error("the models' row without smart transitions")
+	}
+}
+
+type fakeStems struct{ paths []string }
+
+func (f *fakeStems) Stems(_ context.Context, _ []float32, _ int, path string) (automix.Stems, error) {
+	f.paths = append(f.paths, path)
+	return automix.Stems{Path: path}, os.WriteFile(path, []byte("x"), 0o644)
+}
+
+// Each stretch's stems go to a file named for its key, and only the
+// newest stemsKept stay.
+func TestStemsForKeepsTheNewest(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakeStems{}
+	find := stemsFor(f, dir)
+	at := time.Now().Add(-time.Hour)
+	for i := range 6 {
+		key := fmt.Sprintf("%d-end", i)
+		if _, err := find(context.Background(), key, nil, 44100); err != nil {
+			t.Fatal(err)
+		}
+		// Older ones older on disk, whatever the clock's grain.
+		os.Chtimes(filepath.Join(dir, key+".stems"), at.Add(time.Duration(i)*time.Minute), at.Add(time.Duration(i)*time.Minute))
+	}
+	if f.paths[5] != filepath.Join(dir, "5-end.stems") {
+		t.Errorf("path %s", f.paths[5])
+	}
+	es, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	if len(names) != stemsKept || names[0] != "2-end.stems" {
+		t.Errorf("kept %v", names)
 	}
 }

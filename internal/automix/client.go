@@ -53,6 +53,30 @@ func (a *Analyzer) Beats(ctx context.Context, mono []float32) (Grid, error) {
 	return *res.Grid, nil
 }
 
+// Stems parts pcm, two channels interleaved at rate, into its drums, bass
+// and vocals, written to path (StemsPerFrame int16 a frame), and says
+// where its vocals are.
+func (a *Analyzer) Stems(ctx context.Context, pcm []float32, rate int, path string) (Stems, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	q := request{Op: "stems", N: len(pcm), Rate: rate, Path: path}
+	var res response
+	err := a.ask(ctx, q, pcm, &res)
+	if errors.Is(err, errGone) {
+		err = a.ask(ctx, q, pcm, &res)
+	}
+	if err != nil {
+		return Stems{}, err
+	}
+	if res.Err != "" {
+		return Stems{}, errors.New(res.Err)
+	}
+	if res.Stems == nil {
+		return Stems{}, errors.New("automix: no stems")
+	}
+	return *res.Stems, nil
+}
+
 // errGone says the helper was not there to take the request: it quit.
 var errGone = errors.New("automix: the helper quit")
 

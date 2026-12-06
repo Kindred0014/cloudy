@@ -422,3 +422,15 @@ func (s *shaper) Close() error {
 	}
 	return nil
 }
+
+// highPass is a second-order high-pass at f0, its Q 1/√2: flat above.
+func highPass(rate, f0 float64) biquad {
+	w := 2 * math.Pi * f0 / rate
+	alpha := math.Sin(w) / math.Sqrt2 // sin w / 2Q
+	cw := math.Cos(w)
+	a0 := 1 + alpha
+	return biquad{
+		b0: (1 + cw) / 2 / a0, b1: -(1 + cw) / a0, b2: (1 + cw) / 2 / a0,
+		a1: -2 * cw / a0, a2: (1 - alpha) / a0,
+	}
+}

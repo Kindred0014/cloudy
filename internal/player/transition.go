@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"slices"
@@ -35,6 +36,10 @@ const (
 	// smartLead is how long before its end a song is measured and the next
 	// one loads: the window, with room to open and decode.
 	smartLead = endWindow + 15*time.Second
+	// stemLead is how much sooner it is measured where its stems are to be
+	// parted: about 20 s for each side, one after the other, on a quarter
+	// of a recent CPU, with room for a slower one.
+	stemLead = 45 * time.Second
 	// smartLeast is how long a song must be to be measured.
 	smartLeast = 2 * endWindow
 	// envStep is how long each stretch of an envelope is.
@@ -143,20 +148,21 @@ type songEnd struct {
 }
 
 // measureEnd measures the end of the song s decodes.
-func measureEnd(ctx context.Context, s audio.Decoder, find BeatFinder) (songEnd, bool) {
+func measureEnd(ctx context.Context, s audio.Decoder, find BeatFinder, part bool) (songEnd, heardWindow, bool) {
 	rate, total := s.SampleRate(), s.Len()
 	if rate <= 0 || total <= 0 {
-		return songEnd{}, false
+		return songEnd{}, heardWindow{}, false
 	}
 	from := max(0, total-int64(endWindow.Seconds()*float64(rate)))
 	if s.SetPosition(from) != nil {
-		return songEnd{}, false
+		return songEnd{}, heardWindow{}, false
 	}
 	m := newEdgeMeter(rate, time.Duration(float64(from)/float64(rate)*float64(time.Second)))
 	m.listen(find)
+	m.part = part
 	env, n, err := readEnvelope(ctx, s, 2*endWindow, m)
 	if err != nil {
-		return songEnd{}, false
+		return songEnd{}, heardWindow{}, false
 	}
 	at := func(frames int64) time.Duration {
 		return time.Duration(float64(frames) / float64(rate) * float64(time.Second))
@@ -165,15 +171,27 @@ func measureEnd(ctx context.Context, s audio.Decoder, find BeatFinder) (songEnd,
 	// that seeks to the wrong place: where in it the end is heard is not
 	// known.
 	if d := at(from+n) - at(total); d > 500*time.Millisecond || d < -500*time.Millisecond {
-		return songEnd{}, false
+		return songEnd{}, heardWindow{}, false
 	}
 	e, ok := endOf(env, at(from), at(from+n))
 	if !ok {
-		return e, false
+		return e, heardWindow{}, false
 	}
 	e.edge = m.heard(ctx, find)
-	return e, true
+	return e, heardWindow{pcm: m.pcm, from: from, rate: rate}, true
 }
+
+// A heardWindow is the sound of a stretch of a song, two channels from frame
+// from at rate, kept for its stems to be parted.
+type heardWindow struct {
+	pcm  []float32
+	from int64
+	rate int
+}
+
+// stemSpan is how much of a song's start is parted into stems: as much as
+// of its end, for the join to come in over after its silence.
+const stemSpan = endWindow
 
 // endOf is the songEnd of a song whose envelope from start on is env, its
 // file ending at length.
@@ -267,10 +285,11 @@ func (e envelope) slope(from, to int) float64 {
 // An ending is the end of the song playing, being measured: v and ok are
 // known once done closes.
 type ending struct {
-	done chan struct{}
-	stop context.CancelFunc
-	v    songEnd
-	ok   bool
+	done  chan struct{}
+	stop  context.CancelFunc
+	v     songEnd
+	ok    bool
+	stems *stemJob // its parting into stems, once done closes; nil for none
 }
 
 func (e *ending) ready() bool {
@@ -291,10 +310,18 @@ func (p *Player) measureEnding() {
 	}
 	dl, _ := s.source()
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &ending{done: make(chan struct{}), stop: cancel}
+	// Its stems come after it is measured, and may take longer.
+	partCtx, stopParting := context.WithCancel(context.Background())
+	e := &ending{done: make(chan struct{}), stop: func() { cancel(); stopParting() }}
 	p.ending = e
 	durationMs := p.track.Duration
-	find := p.Beats
+	find, part := p.Beats, p.Stems
+	key := fmt.Sprintf("%d-end", p.track.ID)
+	// Parted once the next one's start is heard.
+	var after <-chan struct{}
+	if n := p.pre; n != nil {
+		after = n.started
+	}
 	go func() {
 		defer close(e.done)
 		defer cancel()
@@ -303,12 +330,16 @@ func (p *Player) measureEnding() {
 			return
 		}
 		defer ms.Close()
-		e.v, e.ok = measureEnd(ctx, ms, find)
+		var w heardWindow
+		e.v, w, e.ok = measureEnd(ctx, ms, find, part != nil)
+		if e.ok && part != nil && len(w.pcm) > 0 {
+			e.stems = partWindow(partCtx, part, key, w.pcm, w.from, w.rate, after)
+		}
 	}()
 }
 
 // measureStart measures how the preload's song begins, once it opened.
-func (n *preload) measureStart(find BeatFinder) {
+func (n *preload) measureStart(find BeatFinder, part StemFinder) {
 	defer close(n.started)
 	select {
 	case <-n.audio:
@@ -329,11 +360,31 @@ func (n *preload) measureStart(find BeatFinder) {
 	defer ms.Close()
 	m := newEdgeMeter(ms.SampleRate(), 0)
 	m.listen(find)
-	if env, _, err := readEnvelope(n.starting, ms, startWindow, m); err == nil {
-		n.start, n.startOK = startOf(env)
+	m.part = part != nil
+	most := startWindow
+	if m.part {
+		most = max(most, stemSpan)
+	}
+	if env, _, err := readEnvelope(n.starting, ms, most, m); err == nil {
+		// How it starts is of its first startWindow, whatever more was
+		// read for its stems.
+		n.start, n.startOK = startOf(env[:min(len(env), int(startWindow/envStep))])
 		if n.startOK {
 			n.start.edge = m.heard(n.starting, find)
+			if m.part && len(m.pcm) > 0 {
+				n.stems = partWindow(n.starting, part, fmt.Sprintf("%d-start", n.track.ID), m.pcm, 0, ms.SampleRate(), nil)
+			}
 		}
+	}
+}
+
+// partedStart is the stems of the preload's start, once parted.
+func (n *preload) partedStart() *stemWindow {
+	select {
+	case <-n.started:
+		return n.stems.ready()
+	default:
+		return nil
 	}
 }
 
@@ -566,7 +617,13 @@ func (p *Player) smartEnd(at int) bool {
 	// Its end set to fade out well before the frames are decoded; the
 	// next comes in under it a moment before, lined up on the frame.
 	if !p.isArmed() {
+		in := p.stemsFor(&t, n)
 		p.arm(t.at, t.out, &t.shape)
+		if p.armed != nil {
+			p.armed.in = in
+		} else if p.layer != nil {
+			p.layer.use(nil)
+		}
 	}
 	if !p.due(t.at-crossLead) || !n.ready() || n.err != nil {
 		return true

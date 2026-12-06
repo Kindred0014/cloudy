@@ -154,6 +154,11 @@ type edgeMeter struct {
 	hear *automix.Resampler
 	mono []float32
 	keep bool
+
+	// The window as it is, two channels, for its stems, when they are
+	// to be parted.
+	part bool
+	pcm  []float32
 }
 
 func newEdgeMeter(rate int, start time.Duration) *edgeMeter {
@@ -204,6 +209,9 @@ func (m *edgeMeter) write(frames []float32, ch int) {
 		for i := 0; i+ch <= len(frames); i += ch {
 			stereo[i/ch*2], stereo[i/ch*2+1] = frames[i], frames[i+min(1, ch-1)]
 		}
+	}
+	if m.part {
+		m.pcm = append(m.pcm, stereo...)
 	}
 	for _, b := range m.live.Write(stereo) {
 		m.beats = append(m.beats, m.start+b)

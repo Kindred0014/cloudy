@@ -27,8 +27,31 @@ var beatFile = speech.GzipFile{
 	GzSize: 75250817, GzSHA256: "59c0b39e088b8cca83013009a06785c8a337ef7c44d608ac5a1122235e842a2b",
 }
 
+// HTDemucs (Meta Research, MIT) as StemSplitio/htdemucs-onnx exports it,
+// quantised and cut in three by itamiArika/htdemucs-int8-memory (split3 at
+// 86db1d28): parts.json says what each part takes and gives.
+const stemPrefix = "htdemucs-split3-"
+
+var partsFile = speech.GzipFile{
+	Name: stemPrefix + "parts.json", URL: modelsBase + stemPrefix + "parts.json.gz",
+	Size: 2029, SHA256: "396239b5bdf9200faf862d13759d6ca929cc620ab4e082a627c23c4aafeac31b",
+	GzSize: 284, GzSHA256: "01e1f40798545bcbf121c3bd07a58134f780aeefe704334985b88a9081b35aaa",
+}
+
+var stemFiles = []speech.GzipFile{
+	{Name: stemPrefix + "part0.onnx", URL: modelsBase + stemPrefix + "part0.onnx.gz",
+		Size: 71109414, SHA256: "86383001d4baf48c3181c35afb67f4c2d02ca4bbb85fd0a30adcddbaac2edb09",
+		GzSize: 33176916, GzSHA256: "2f4f65d90b8a6a1edc937a12917df89aa18817c15d913b5fca9c8ba3c88d16b1"},
+	{Name: stemPrefix + "part1.onnx", URL: modelsBase + stemPrefix + "part1.onnx.gz",
+		Size: 32625989, SHA256: "e36f5032153f73277328b4dd7172bb05054fa4e88424a1cb723c5b637cc50851",
+		GzSize: 23835463, GzSHA256: "5ba2993753559dd7d7a3b1a71c9ab19fb4073145135ac1b9a1d3eb1d7d55b522"},
+	{Name: stemPrefix + "part2.onnx", URL: modelsBase + stemPrefix + "part2.onnx.gz",
+		Size: 27738089, SHA256: "eff0ed38e8623b11e3121c43c42e4338063d33e58eb39d618a467e34024e79d4",
+		GzSize: 22825980, GzSHA256: "530fa6ed65fdd35559005bbe8bdc0bf378ea64b655516ba3d09980cec5ead0cd"},
+}
+
 // modelFiles are the models the full tier needs; tests replace them.
-var modelFiles = []speech.GzipFile{beatFile}
+var modelFiles = append([]speech.GzipFile{beatFile, partsFile}, stemFiles...)
 
 // Available reports whether the models can run on this platform.
 func Available() bool { return speech.RuntimeAvailable() }

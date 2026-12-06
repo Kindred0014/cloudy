@@ -4,8 +4,12 @@ import (
 	"encoding/binary"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
+
+	"netease-music-mygo/internal/onnx"
 )
 
 // readWav reads a 16-bit or float PCM WAV, as interleaved samples.
@@ -79,5 +83,66 @@ func TestBeatModelHearsASong(t *testing.T) {
 	}
 	if r := float64(len(g.Downbeats)) / float64(len(g.Beats)); r < 0.2 || r > 0.3 {
 		t.Errorf("%d downbeats of %d beats", len(g.Downbeats), len(g.Beats))
+	}
+}
+
+// HTDemucs parts 30 s of a real song (SONG_WAV) into stems that add up
+// to less than the song, with vocals where it sings; DEMUCS_DIR holds the
+// parts as installed.
+func TestDemucsPartsASong(t *testing.T) {
+	lib, dir, path := os.Getenv("ORT_LIB"), os.Getenv("DEMUCS_DIR"), os.Getenv("SONG_WAV")
+	if lib == "" || dir == "" || path == "" {
+		t.Skip("ORT_LIB, DEMUCS_DIR and SONG_WAV not set")
+	}
+	if err := onnx.Load(lib); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	m, err := openDemucs(dir, Threads())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.close()
+	t.Log("open", time.Since(start), "rss", rss())
+	pcm, ch, rate := readWav(t, path)
+	if ch != 2 {
+		t.Skip("not stereo")
+	}
+	from, n := 60*rate, 30*rate
+	window := pcm[2*from : 2*(from+n)]
+	out := filepath.Join(t.TempDir(), "w.stems")
+	start = time.Now()
+	s, err := m.stems(window, rate, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("30 s parted in", time.Since(start), "rss", rss())
+	b, err := os.ReadFile(out)
+	if err != nil || len(b) != 2*StemsPerFrame*n {
+		t.Fatalf("file of %d bytes, want %d: %v", len(b), 2*StemsPerFrame*n, err)
+	}
+	var mix, parts, other [3]float64 // drums, bass, vocals
+	for i := range n {
+		for c := range 2 {
+			x := float64(window[2*i+c])
+			mix[0] += x * x
+			rest := x
+			for k := range 3 {
+				v := float64(int16(binary.LittleEndian.Uint16(b[2*(StemsPerFrame*i+2*k+c):]))) / 32767
+				parts[k] += v * v
+				rest -= v
+			}
+			other[0] += rest * rest
+		}
+	}
+	db := func(e float64) float64 { return 10 * math.Log10(e/mix[0]+1e-12) }
+	t.Logf("drums %.1f dB, bass %.1f dB, vocals %.1f dB, other %.1f dB of the song", db(parts[0]), db(parts[1]), db(parts[2]), db(other[0]))
+	for k, name := range []string{"drums", "bass", "vocals"} {
+		if d := db(parts[k]); d < -40 || d > 1 {
+			t.Errorf("%s at %.1f dB of the song", name, d)
+		}
+	}
+	if len(s.Vocal) != (n+s.Hop-1)/s.Hop {
+		t.Errorf("%d vocal steps of %d", len(s.Vocal), s.Hop)
 	}
 }

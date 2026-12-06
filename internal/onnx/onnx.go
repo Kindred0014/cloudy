@@ -194,9 +194,45 @@ type Tensor struct {
 	Data  []float32
 }
 
-// Run runs the model on the named inputs and returns the named outputs, in
-// the order asked for.
-func (s *Session) Run(inNames []string, in []Tensor, outNames []string) ([]Tensor, error) {
+// A Value is a tensor held by the runtime, of any element type: one made
+// of a Tensor, or one a model gave, to pass on to another as it is.
+type Value struct {
+	v    uintptr
+	data []float32 // what a value made of a Tensor reads, kept alive
+}
+
+// NewValue is a value of t, which it reads in place: t.Data must not
+// change while the value is used.
+func NewValue(t Tensor) (*Value, error) {
+	n := int64(1)
+	for _, d := range t.Shape {
+		n *= d
+	}
+	if n != int64(len(t.Data)) || n == 0 {
+		return nil, fmt.Errorf("onnx: %d values for shape %v", len(t.Data), t.Shape)
+	}
+	v := &Value{data: t.Data}
+	if err := call(slotCreateTensorWithData, api.mem, ptr(&t.Data[0]), uintptr(4*n),
+		ptr(&t.Shape[0]), uintptr(len(t.Shape)), elementFloat, ptr(&v.v)); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// Release frees the value.
+func (v *Value) Release() {
+	if v != nil {
+		release(slotReleaseValue, v.v)
+		v.v, v.data = 0, nil
+	}
+}
+
+// Tensor copies the value out, a float tensor.
+func (v *Value) Tensor() (Tensor, error) { return read(v.v) }
+
+// RunValues runs the model on the named values and returns the named
+// outputs, in the order asked for, for the caller to release.
+func (s *Session) RunValues(inNames []string, in []*Value, outNames []string) ([]*Value, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.s == 0 {
@@ -206,23 +242,8 @@ func (s *Session) Run(inNames []string, in []Tensor, outNames []string) ([]Tenso
 		return nil, errors.New("onnx: inputs and names do not match")
 	}
 	vals := make([]uintptr, len(in))
-	defer func() {
-		for _, v := range vals {
-			release(slotReleaseValue, v)
-		}
-	}()
-	for i, t := range in {
-		n := int64(1)
-		for _, d := range t.Shape {
-			n *= d
-		}
-		if n != int64(len(t.Data)) || n == 0 {
-			return nil, fmt.Errorf("onnx: %s has %d values for shape %v", inNames[i], len(t.Data), t.Shape)
-		}
-		if err := call(slotCreateTensorWithData, api.mem, ptr(&t.Data[0]), uintptr(4*n),
-			ptr(&t.Shape[0]), uintptr(len(t.Shape)), elementFloat, ptr(&vals[i])); err != nil {
-			return nil, err
-		}
+	for i, v := range in {
+		vals[i] = v.v
 	}
 	var keep cstrings
 	inN := make([]*byte, len(inNames))
@@ -234,21 +255,51 @@ func (s *Session) Run(inNames []string, in []Tensor, outNames []string) ([]Tenso
 		outN[i] = keep.of(n)
 	}
 	outs := make([]uintptr, len(outNames))
-	defer func() {
-		for _, v := range outs {
-			release(slotReleaseValue, v)
-		}
-	}()
 	err := call(slotRun, s.s, 0, ptr(&inN[0]), ptr(&vals[0]), uintptr(len(vals)),
 		ptr(&outN[0]), uintptr(len(outN)), ptr(&outs[0]))
 	runtime.KeepAlive(in)
 	runtime.KeepAlive(keep)
 	if err != nil {
+		for _, v := range outs {
+			release(slotReleaseValue, v)
+		}
 		return nil, err
 	}
+	res := make([]*Value, len(outs))
+	for i, v := range outs {
+		res[i] = &Value{v: v}
+	}
+	return res, nil
+}
+
+// Run runs the model on the named inputs and returns the named outputs, in
+// the order asked for.
+func (s *Session) Run(inNames []string, in []Tensor, outNames []string) ([]Tensor, error) {
+	vals := make([]*Value, len(in))
+	defer func() {
+		for _, v := range vals {
+			v.Release()
+		}
+	}()
+	for i, t := range in {
+		v, err := NewValue(t)
+		if err != nil {
+			return nil, fmt.Errorf("onnx: %s: %w", inNames[min(i, len(inNames)-1)], err)
+		}
+		vals[i] = v
+	}
+	outs, err := s.RunValues(inNames, vals, outNames)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		for _, v := range outs {
+			v.Release()
+		}
+	}()
 	res := make([]Tensor, len(outs))
 	for i, v := range outs {
-		t, err := read(v)
+		t, err := v.Tensor()
 		if err != nil {
 			return nil, err
 		}

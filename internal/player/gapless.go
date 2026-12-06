@@ -47,6 +47,7 @@ type preload struct {
 	started      chan struct{}
 	start        songStart
 	startOK      bool
+	stems        *stemJob
 	starting     context.Context
 	stopStarting context.CancelFunc
 }
@@ -89,7 +90,7 @@ func (p *Player) startPreload(at int) {
 	n.starting, n.stopStarting = context.WithCancel(context.Background())
 	p.pre = n
 	if p.smart() {
-		go n.measureStart(p.Beats)
+		go n.measureStart(p.Beats, p.Stems)
 	} else {
 		close(n.started)
 	}
@@ -307,6 +308,9 @@ func (p *Player) watchEnd(gen int, out *audio.Player, length time.Duration, done
 	lead := preloadLead + p.crossfade()
 	if p.smart() {
 		lead = smartLead
+		if p.Stems != nil {
+			lead += stemLead
+		}
 	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
@@ -431,6 +435,7 @@ type armed struct {
 	gen   int
 	at, d time.Duration
 	join  *shape
+	in    *stemPlan // how the next one's stems come in, nil for none
 }
 
 // A crossing is a track coming in under another: from the moment that
@@ -439,6 +444,7 @@ type crossing struct {
 	with  *audio.Player
 	frame int64
 	join  *shape
+	stems *stemPlan
 }
 
 // isArmed reports whether the end of the track playing is set to fade.
@@ -490,6 +496,9 @@ func (p *Player) disarm() {
 	if p.deck != nil {
 		p.deck.unshape()
 	}
+	if p.layer != nil {
+		p.layer.use(nil)
+	}
 }
 
 // A tail is a track faded out on its own, under the next fading in.
@@ -532,7 +541,7 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 	level, gain := p.fade.detach()
 	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
 	p.fadeInNext = in
-	p.crossNext = &crossing{with: out, frame: dk.frame(a.at), join: a.join}
+	p.crossNext = &crossing{with: out, frame: dk.frame(a.at), join: a.join, stems: a.in}
 	p.loadAttempt(at, 0, true, 0, 1, 0)
 	// Two songs together may pass full scale where neither does alone.
 	audio.SetSoftClip(true)
