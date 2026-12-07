@@ -318,6 +318,11 @@ type settings struct {
 	// cover's color in place of their own (sceneTints): a pool's
 	// blue-green, an aurora's green. Each is set by itself.
 	SceneCover map[string]bool `json:"sceneCover,omitempty"`
+	// Latent is how the listener has set 隐现 out (latentTune), nil as
+	// Folia sets it; it does so only while LatentTuned, which keeps it for
+	// when it is on again.
+	Latent      *latentTune `json:"latent,omitempty"`
+	LatentTuned bool        `json:"latentTuned,omitempty"`
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`

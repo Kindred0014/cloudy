@@ -114,7 +114,15 @@ func (a *app) settingsPanel(c *ui.Context) {
 					a.settingsBody(c)
 				})
 				ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
-					if iconButton(c.Key("close"), iconX, 14, ink.muted, "关闭").Background(ink.hover).Clicked() {
+					// Over Now Playing in small, pinned under it, it is as
+					// Now Playing's own buttons are: light on a shade.
+					fg, bg := ink.muted, ink.hover
+					if a.previewPinned() {
+						fg, bg = a.inkOn(true).text, ui.RGBA(0, 0, 0, 0.28)
+					}
+					close := iconButton(c.Key("close"), iconX, 14, fg, "关闭")
+					close.Background(close.AnimateColor("pinned", bg, motionHover)).TextColor(close.AnimateColor("pinned-ink", fg, motionHover))
+					if close.Clicked() {
 						a.settingsView.open = false
 					}
 				})
@@ -709,6 +717,7 @@ func (a *app) settingsBody(c *ui.Context) {
 	// Clear of the pane's round corners, above and below, where its
 	// scroll bar would stand out past them.
 	viewport := ui.Box(c.Key("settings-viewport")).Grow(1).Shrink(1).MinWidth(0).Margin(22, 0, 22, 0)
+	viewport.Draw(func(p *ui.Painter, r ui.Rect) { a.settingsView.viewTop = r.Y })
 	// Keep settings text on the final target. An edge Effect resamples the
 	// entire viewport, softening even the text well outside its fade band.
 	viewport.Children(func() {
@@ -725,7 +734,7 @@ func (a *app) settingsBody(c *ui.Context) {
 			// is drawn on the CPU, and the whole page with it.
 			a.enterAfterPaint(page, ui.Pose{Fade: 1}, motionSwap)
 		}
-		page.Children(func() {
+		body := func() {
 			if k.query == "" {
 				cat := settingsCategories[a.settingsView.tab]
 				if a.settingsView.tab == settingsAbout && a.support.page {
@@ -771,6 +780,17 @@ func (a *app) settingsBody(c *ui.Context) {
 					ui.Icon(c, iconSearch).Size(28, 28).TextColor(k.ink.faint)
 					ui.Text(c, "没有找到「"+strings.TrimSpace(a.settingsView.query)+"」相关的设置").FontSize(14).TextColor(k.ink.muted)
 				})
+			}
+		}
+		page.Children(func() {
+			body()
+			if a.previewPinned() {
+				// Scrolled past, Now Playing in small stays at the top of
+				// the view, where it stood as it reached it, over the
+				// settings passing under it: a scroll's absolute child
+				// stays where it is in it. In the scroll, not over it, so
+				// that the wheel over it scrolls the page.
+				ui.Column(c.Key("np-preview-pin")).Absolute().Top(0).Left(26).Right(30).Children(func() { a.nowPlayingPreview(c, true) })
 			}
 		})
 	})
@@ -1500,3 +1520,6 @@ func (a *app) settingSlider(c *ui.Context, label string, v *float64, on bool, in
 		ui.Text(c, fmt.Sprintf("%d%%", int(*v*100+0.5))).FontSize(12).FontFeatures("tnum").TextColor(ink.muted).Width(36).TextAlign(ui.End)
 	})
 }
+
+// searching reports whether the settings show what a search found.
+func (v *settingsView) searching() bool { return strings.TrimSpace(v.query) != "" }

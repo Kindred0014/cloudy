@@ -476,6 +476,9 @@ type backdropScene struct {
 	// silk says it is the silk (backdrop_silk.go), which takes the
 	// cover's colors and the pointer besides.
 	silk bool
+	// latent says it is 隐现 (backdrop_latent.go), which takes the cover's
+	// colors and the music in its own way, and paints in two passes.
+	latent bool
 }
 
 var starsOverShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(starsOverSource) })
@@ -486,6 +489,8 @@ var backdropScenes = []backdropScene{
 	{id: "", label: "烟雾"},
 	// Second, beside the fog (the user, 1.3.7-test.6).
 	{id: "silk", label: "丝绸", shader: silkShader, silk: true},
+	// Beside the silk, the other in the cover's own colors (#437).
+	{id: "latent", label: "隐现", shader: latentShader, latent: true},
 	{id: "bokeh", label: "光斑", shader: sync.OnceValue(func() *shader.Shader { return shader.MustCompile(bokehSource) }),
 		colors: func(h, s float64) (deep, a, b, c ui.Color) {
 			return hsvColor(h, s, 0.19), hsvColor(h, s*0.85, 0.95), hsvColor(turnHue(h, 14), s*0.6, 0.95), hsvColor(turnHue(h, -10), s*0.25, 1)
@@ -594,6 +599,10 @@ func drawSceneDrops(p *ui.Painter, r ui.Rect, style string, tint ui.Color, drift
 	}
 	if sc.silk {
 		drawSilk(p, r, tint, drift, bass, silk)
+		return
+	}
+	if sc.latent {
+		drawLatent(p, r, tint, latentPicture(drift, bass, defaultLatentTune()))
 		return
 	}
 	deep, a, b, c := sceneColors(sc, tint)
