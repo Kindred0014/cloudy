@@ -237,6 +237,7 @@ type app struct {
 	lyricWheel   float32   // the wheel over a lyric value, short of a step
 	lyricWheelAt time.Time // when it last turned, its value not kept yet
 	lyricAt      int
+	lyricDots    lyricDots // the dots through a break in the lyrics (#428)
 	lyricTrack   int64
 	// lyricClock follows where the music is as the line sung is lit, and
 	// sweepLaid are the lines lit so laid out to be, the latest first:
