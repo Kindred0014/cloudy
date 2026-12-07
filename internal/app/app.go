@@ -49,6 +49,10 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
+	// scrobbleStart is the song whose start NetEase was told, for its end
+	// to follow (scrobble.go); zero when none.
+	scrobbleStart netease.ScrobblePlay
+
 	savingCover bool // a cover fetch or save dialog is already in progress
 
 	// automation is the socket tools on this computer operate the app
@@ -575,6 +579,7 @@ func Run() error {
 			a.syncThumbs()
 			a.syncPresence()
 			a.togetherNoteLocal()
+			a.scrobbleStarted()
 			// 暂停后的桌面歌词已停止定时刷新，恢复播放时需唤醒其他窗口。
 			a.redraw()
 		}
