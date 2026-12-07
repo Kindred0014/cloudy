@@ -424,10 +424,7 @@ func (a *app) deskFamily() string {
 	if a.settings.DeskFont != "" {
 		return familyOf(a.settings.DeskFont)
 	}
-	if a.settings.LyricFont != "" {
-		return a.lyricFamily()
-	}
-	return a.fontFamily()
+	return a.lyricFamily()
 }
 
 // deskInk is the color of a word of the line large on the desktop, or of

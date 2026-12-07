@@ -43,6 +43,13 @@ type settings struct {
 	// LyricFont is the font of the lyrics, in Now Playing and on the
 	// desktop, the same ids as Font: empty follows Font.
 	LyricFont string `json:"lyricFont,omitempty"`
+	// FontLatin and FontJa are the fonts of the app's Latin letters and
+	// digits and of its Japanese, LyricFontLatin and LyricFontJa the
+	// lyrics' (fontLangs): empty follows Font, or LyricFont.
+	FontLatin      string `json:"fontLatin,omitempty"`
+	FontJa         string `json:"fontJa,omitempty"`
+	LyricFontLatin string `json:"lyricFontLatin,omitempty"`
+	LyricFontJa    string `json:"lyricFontJa,omitempty"`
 	// AlbumGrid shows the albums of local music and downloads sorted by
 	// album as a grid of covers rather than a list (ui_album_grid.go).
 	AlbumGrid bool `json:"albumGrid,omitempty"`
