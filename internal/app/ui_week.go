@@ -47,17 +47,18 @@ func weekRange(start time.Time) string {
 	return fmt.Sprintf("%d.%02d – %d.%02d", s.Month(), s.Day(), e.Month(), e.Day())
 }
 
-// weekNumber is the ISO week of the year start is in.
+// weekNumber is the ISO week of the year the week from start is mostly in:
+// that of its Monday, the week starting the Sunday before.
 func weekNumber(start time.Time) int {
-	_, n := start.In(beijing).ISOWeek()
+	_, n := start.In(beijing).AddDate(0, 0, 1).ISOWeek()
 	return n
 }
 
-var weekdays = [7]string{"一", "二", "三", "四", "五", "六", "日"}
+var weekdays = [7]string{"日", "一", "二", "三", "四", "五", "六"}
 
-// weekdayOf is t's day of the week, 0 for Monday, by Beijing's clock.
+// weekdayOf is t's day of the week, 0 for Sunday, by Beijing's clock.
 func weekdayOf(t time.Time) int {
-	return (int(t.In(beijing).Weekday()) + 6) % 7
+	return int(t.In(beijing).Weekday())
 }
 
 // topArtists names the singers of r, the most played first, n of them at
@@ -422,7 +423,7 @@ func (a *app) thisWeekPage(c *ui.Context, now time.Time) {
 		a.weekTime(c, r, &last.days, today)
 		a.weekRanks(c, r, tracks)
 		a.weekFacts(c, r, now)
-		a.weekNote(c, "按北京时间算一周（周一到周日），和网易云的日子一致。在 Cloudy 里听的逐次记录，时长按实际听的秒数；手机等其他设备从网易云「最近播放」补记，同一首歌在两次补记之间重复听只算一次。")
+		a.weekNote(c, "按北京时间算一周（周日到周六），和网易云「听歌足迹」一致。在 Cloudy 里听的逐次记录，时长按实际听的秒数；手机等其他设备从网易云的完整播放记录补记，满 30 秒才算，时长按整首歌算。")
 		a.weekSection(c, "这周听过的歌", fmt.Sprintf("共 %d 首 · 按播放次数", len(r.songs)))
 	}
 	a.toolRows(c, tracks, true, header)
@@ -831,7 +832,7 @@ func (a *app) weekFacts(c *ui.Context, r *weekReport, now time.Time) {
 	a.weekGrid(c, "facts", 220, 4, func() {
 		if r.late != nil {
 			t := r.late.at().In(time.Local)
-			a.weekFact(c, "late", iconMoonStar, "最晚的一次", fmt.Sprintf("周%s %02d:%02d", weekdays[(int(t.Weekday())+6)%7], t.Hour(), t.Minute()), "还在听《"+r.late.Track.Name+"》")
+			a.weekFact(c, "late", iconMoonStar, "最晚的一次", fmt.Sprintf("周%s %02d:%02d", weekdays[weekdayOf(t)], t.Hour(), t.Minute()), "还在听《"+r.late.Track.Name+"》")
 		}
 		if r.loop.Plays >= 2 {
 			a.weekFact(c, "loop", iconRepeat, "一天里循环最多", r.loop.Track.Name, fmt.Sprintf("周%s听了 %d 次", weekdays[weekdayOf(r.loopDay)], r.loop.Plays))
@@ -1028,7 +1029,7 @@ func (a *app) allCalendar(c *ui.Context, days map[int64]int, since int64, now ti
 				})
 			}
 		})
-		ui.Text(c, "最近 26 周，一列一周，从上到下是周一到周日（北京时间）。").FontSize(11.5).TextColor(p.muted)
+		ui.Text(c, "最近 26 周，一列一周，从上到下是周日到周六（北京时间）。").FontSize(11.5).TextColor(p.muted)
 	})
 }
 
