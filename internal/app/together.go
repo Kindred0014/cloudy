@@ -527,7 +527,7 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 // even if the player has not announced that it has opened yet.
 func (a *app) togetherForPoll() together.Local {
 	t := &a.together
-	if t.localOnly || a.pl.SkippedUnplayable() && a.pl.Current() != t.toldTrack {
+	if t.localOnly || (a.pl.SkippedUnplayable() && a.pl.Current() != t.toldTrack) {
 		return together.Local{Song: t.them.song, Playing: t.them.playing, Position: t.them.posAt(time.Now())}
 	}
 	return a.togetherLocal()
@@ -642,7 +642,7 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 	}
 	name := a.togetherPartnerName()
 	said := ""
-	sharedCommand := false
+	shared, sharedCommand := false, false
 	if f.Queue != nil {
 		tracks := make([]netease.Track, 0, len(f.Queue))
 		index := map[int64]int{}
@@ -674,13 +674,16 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 			start, from, play := 0, a.pl.Position(), a.pl.Playing()
 			if f.Command {
 				start, sharedCommand = index[f.Song]
+			}
+			if sharedCommand {
 				from, play = f.Position, f.Playing
-			} else if prev != nil {
+			} else {
+				// The list is the room's even when the song asked for is
+				// not known here: the song playing goes on in it.
 				start = index[prevSongID]
 			}
-			if !f.Command || sharedCommand {
-				a.pl.Share(tracks, order, playerMode(f.Mode), start, from, play)
-			}
+			a.pl.Share(tracks, order, playerMode(f.Mode), start, from, play)
+			shared = true
 		}
 	}
 	if f.Command {
@@ -696,7 +699,7 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 		}
 		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: now}
 		t.localOnly = cur == nil || cur.ID != f.Song
-		if t.localOnly && cur == prev {
+		if t.localOnly && cur == prev && !shared {
 			// The command named a song missing from the local queue.
 			// Keep told where the player was, and show the room's song in them.
 			a.redraw()
@@ -754,7 +757,7 @@ func (a *app) togetherNoteLocal() {
 	if cur != t.toldTrack {
 		t.opening = false
 	}
-	if cur != t.toldTrack && a.pl.SkippedUnplayable() || t.localOnly && t.natural {
+	if (cur != t.toldTrack && a.pl.SkippedUnplayable()) || (t.localOnly && t.natural) {
 		// Keep the room where it is while local playback moves on by itself.
 		t.told, t.toldTrack = state, cur
 		t.natural, t.opening, t.localOnly = false, a.pl.Loading(), true
@@ -764,7 +767,10 @@ func (a *app) togetherNoteLocal() {
 		t.opening = false
 		if key == t.told.list && (l.Playing == t.told.playing || a.pl.Err() != "") {
 			// Opening can clamp the seek, spend time buffering, or fail
-			// and pause. Adopt that local state without telling the room.
+			// and pause. Adopt that local state without telling the room:
+			// a load that failed here is not the listener pausing, so
+			// until they act, the heartbeats keep giving the room its own
+			// state (togetherForPoll) rather than pause it for both.
 			t.localOnly = t.localOnly || l.Playing != t.told.playing
 			t.told = state
 			return

@@ -392,3 +392,26 @@ func TestTogetherFrames(t *testing.T) {
 		}
 	}
 }
+
+// A room command whose song is not known here still brings the room's list:
+// the song playing goes on in it, and nothing is told back.
+func TestTogetherTakesTheListWithoutItsSong(t *testing.T) {
+	a, loads := togetherLoadingApp(t)
+	tracks := loads.tracks
+	a.togetherPlay(&together.Follow{Queue: []int64{3, 1}, Command: true, Song: 99, Position: time.Minute, Mode: netease.TogetherOrderLoop},
+		map[int64]netease.Track{1: tracks[0], 3: tracks[2]}, false)
+	q := a.pl.Queue()
+	if len(q) != 2 || q[0].ID != 3 || q[1].ID != 1 {
+		t.Fatalf("queue %v, want the room's list 3, 1", q)
+	}
+	if playsNow(a) != 1 || a.pl.Loading() {
+		t.Fatalf("playing %d (loading %v), want song 1 going on", playsNow(a), a.pl.Loading())
+	}
+	if a.together.them.song != 99 || a.together.songs != 0 || a.toast != "" {
+		t.Fatalf("other member on %d, counted %d, said %q, want 99, 0 and nothing", a.together.them.song, a.together.songs, a.toast)
+	}
+	a.togetherNoteLocal()
+	if got := reports(a); len(got) != 0 {
+		t.Fatalf("the room's list was told back: %+v", got)
+	}
+}
