@@ -1422,6 +1422,12 @@ func (a *app) makeMini() {
 // onShowMini, when set, stands in for showMini, for the tests.
 var onShowMini func(*app)
 
+// onCloseMini, when set, stands in for closeMini, for the tests.
+var onCloseMini func(*app)
+
+// onMiniOpen, when set, stands in for the mini window's visibility, for the tests.
+var onMiniOpen func(*app) bool
+
 // showMini puts the player in its small window, in place of the main one: the
 // bar goes there, and the window around it fades.
 func (a *app) showMini() {
@@ -1442,6 +1448,10 @@ func (a *app) showMini() {
 
 // closeMini goes back to the main window: the small one goes back into its bar.
 func (a *app) closeMini() {
+	if onCloseMini != nil {
+		onCloseMini(a)
+		return
+	}
 	if a.morph.win != nil {
 		return
 	}
