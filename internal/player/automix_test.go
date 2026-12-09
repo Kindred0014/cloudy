@@ -38,7 +38,8 @@ func TestMatchTempo(t *testing.T) {
 		want     tempoRel
 		bend     bool
 	}{
-		{120, 120.5, tempoLocked, false},
+		{120, 120.5, tempoLocked, true}, // heard as one tempo, bent to be one
+		{120, 120.1, tempoLocked, false},
 		{120, 60, tempoLocked, false}, // half time is the same tempo
 		{120, 125, tempoNear, true},
 		{120, 132, tempoStretchable, true},
@@ -146,9 +147,11 @@ func TestPlanTransition(t *testing.T) {
 		t.Fatalf("%+v %v", tr, ok)
 	}
 	// Two phrases, longer for locked tempos and a tail to ride, at most
-	// a quarter of the song or 25 s: 25 s, rounded down to whole bars.
-	if tr.out != 24*sec || tr.in != tr.out {
-		t.Errorf("overlap %v, want 24s", tr.out)
+	// a quarter of the song or 25 s: 25 s, rounded down to whole bars, of
+	// the song ending, which is bent to 121 and heard so much shorter.
+	heard := time.Duration(float64(24*sec) * 120 / 121)
+	if tr.stretch != 121.0/120 || (tr.out-heard).Abs() > ms || tr.in != tr.out {
+		t.Errorf("overlap %v at %v, want %v at %v", tr.out, tr.stretch, heard, 121.0/120)
 	}
 	// Flush against the end, on a beat.
 	if tr.at != 156*sec {
@@ -171,7 +174,7 @@ func TestPlanTransition(t *testing.T) {
 	}
 	// Words to the end leave the join where it was, as one voice may sing.
 	tr, _ = planTransition(locked, next, true, 179800*ms, false, 120*sec)
-	if tr.out != 24*sec {
+	if (tr.out - heard).Abs() > ms {
 		t.Errorf("words to the end: %v", tr.out)
 	}
 

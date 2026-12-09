@@ -39,6 +39,10 @@ type edge struct {
 	model     bool
 	downbeats []time.Duration
 	meter     int
+	// A beat of the line through the steadiest run of them, on which the
+	// grids are laid; lined false without one.
+	line, lineEnd time.Duration // its first beat and last
+	lined         bool
 }
 
 // A BeatFinder hears the beats and the bar lines of mono, at
@@ -47,6 +51,77 @@ type BeatFinder func(ctx context.Context, mono []float32) (automix.Grid, error)
 
 // modelWait is how long a window waits for the model to hear it.
 const modelWait = 15 * time.Second
+
+// The tempos the model's beats are believed at.
+const (
+	leastModelBPM = 60
+	mostModelBPM  = 200
+)
+
+// beatPeriod is how long apart beats are, in seconds, as the line through
+// them all. The model hears them on frames a fiftieth of a second apart, so
+// any one gap, the middle one too, is off by as much: near 140 bpm a step
+// of 4.6% between the tempos it can say. Along a line through them all the
+// frames' error averages away. The line goes through the longest run of
+// beats that keep one tempo: an intro the model hears no steady beat in, or
+// a stretch it hears in double time, is left out. In a run one beat follows
+// another a period on, or two where one was missed, give or take
+// steadyTol of one; two missed in a row are another tempo. With the period,
+// a moment the line has a beat on, where a beat is where the model heard
+// it give or take its frame. 0 without a run of leastRun beats at a tempo
+// believed.
+func beatPeriod(beats []float64) (period, on, last float64) {
+	best, bestN := 0.0, 0
+	for i := 0; i+leastRun <= len(beats); i++ {
+		// The run from beats[i], each counted by the periods from it.
+		xs := []float64{0}
+		p := beats[i+1] - beats[i]
+		j, missed := i+1, false
+		for ; j < len(beats); j++ {
+			gap := beats[j] - beats[j-1]
+			k := math.Round(gap / p)
+			if k < 1 || k > 2 || k == 2 && missed || math.Abs(gap-k*p) > steadyTol*p {
+				break
+			}
+			missed = k == 2
+			x := xs[len(xs)-1] + k
+			xs = append(xs, x)
+			p = (beats[j] - beats[i]) / x
+		}
+		if n := len(xs); n > bestN && n >= leastRun {
+			// Not a run of hi-hats, nor of every other beat.
+			if q, a := linePeriod(xs, beats[i:j]); q > 60.0/mostModelBPM && q < 60.0/leastModelBPM {
+				best, on, last, bestN = q, a, beats[j-1], n
+			}
+		}
+	}
+	return best, on, last
+}
+
+// leastRun is the fewest beats at one tempo the tempo is taken from: two
+// bars.
+const leastRun = 8
+
+// steadyTol is how far from the tempo of a run a beat may fall and stay in
+// it, as a share of a beat: the model wavers by a tenth of one where the
+// kick is soft, and a beat heard in double time falls half a beat off.
+const steadyTol = 0.25
+
+// linePeriod is the slope of the least-squares line of ts on xs, and where
+// it is at x 0.
+func linePeriod(xs, ts []float64) (slope, at0 float64) {
+	var sx, sy, sxx, sxy float64
+	n := float64(len(xs))
+	for i, x := range xs {
+		sx, sy, sxx, sxy = sx+x, sy+ts[i], sxx+x*x, sxy+x*ts[i]
+	}
+	d := n*sxx - sx*sx
+	if d <= 0 {
+		return 0, 0
+	}
+	slope = (n*sxy - sx*sy) / d
+	return slope, (sy - slope*sx) / n
+}
 
 // fromModel lays what the model heard of the window from start on over
 // the edge, in place of the estimate: its beats, the tempo they keep, its
@@ -57,18 +132,20 @@ func (e *edge) fromModel(g automix.Grid, start time.Duration) bool {
 	}
 	at := func(s float64) time.Duration { return start + time.Duration(s*float64(time.Second)) }
 	beats := make([]time.Duration, len(g.Beats))
-	gaps := make([]float64, 0, len(g.Beats)-1)
 	for i, b := range g.Beats {
 		beats[i] = at(b)
-		if i > 0 {
-			gaps = append(gaps, b-g.Beats[i-1])
-		}
 	}
-	slices.Sort(gaps)
-	if gaps[len(gaps)/2] <= 0 {
+	p, on, last := beatPeriod(g.Beats)
+	if p <= 0 {
+		// No steady beat, or only hi-hats heard as one, or a pulse in a
+		// drone: not a tempo to bend a song to.
 		return false
 	}
-	e.beats, e.bpm, e.confidence, e.model = beats, 60/gaps[len(gaps)/2], 1, true
+	// To a ten-thousandth: past what any join can hear, and whole tempos
+	// stay whole.
+	bpm := math.Round(60/p*1e4) / 1e4
+	e.beats, e.bpm, e.confidence, e.model = beats, bpm, 1, true
+	e.line, e.lineEnd, e.lined = at(on), at(last), true
 	e.downbeats, e.bar, e.meter = nil, -1, 0
 	for _, d := range g.Downbeats {
 		e.downbeats = append(e.downbeats, at(d))
@@ -108,7 +185,29 @@ func (e edge) barGridNear(t time.Duration) (grid, bool) {
 			best = d
 		}
 	}
-	return grid{offset: best, period: time.Duration(float64(e.meter) * 60 / bpm * float64(time.Second))}, true
+	return grid{offset: e.onLine(best), period: time.Duration(float64(e.meter) * 60 / bpm * float64(time.Second))}, true
+}
+
+// lineReach is how many beats past its run the line still lays the beats:
+// four bars, an intro the model heard in double time, while a song that
+// changes its tempo is not taken on far past where it did.
+const lineReach = 16
+
+// onLine is the beat of the line through the model's beats nearest t, a
+// beat it heard: where it would be heard but for the model's frames and
+// wavering, by which a beat lands as much as 40 ms either way. t as it is
+// without the line, or more than lineReach beats beyond the run it goes
+// through.
+func (e edge) onLine(t time.Duration) time.Duration {
+	bpm := e.tempo()
+	p := 60 / bpm * float64(time.Second)
+	reach := time.Duration(lineReach * p)
+	if !e.lined || bpm <= 0 || t < e.line-reach || t > e.lineEnd+reach {
+		// Far off the run, where the tempo may be another.
+		return t
+	}
+	n := math.Round(float64(t-e.line) / p)
+	return (e.line + time.Duration(n*p)).Round(time.Microsecond) // a frame is over 20 µs
 }
 
 // The bands the sound is divided into for its tone, as Folia's.
