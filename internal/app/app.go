@@ -675,6 +675,9 @@ func Run() error {
 		// A version that came out since the app last ran shows soon after
 		// it opens, and one a day after that, if the listener asks for it.
 		a.noteVersion(mygo.App.Version())
+		// A window restored in full screen (by a run that ended in it) is
+		// known to be, so that F11 takes it out.
+		a.npFull = a.win.IsFullScreen()
 		go a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
@@ -709,6 +712,9 @@ func Run() error {
 		a.stopAutomation()
 		a.closeSongRecognition()
 		a.closePrivateMessages()
+		// Out of full screen before the window's state is kept, or the
+		// next run opens in it.
+		a.setNpFull(false)
 		a.quitting = true
 		keep()
 	})

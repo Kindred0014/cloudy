@@ -6,9 +6,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Now Playing can take the whole screen, the taskbar too: F11 or the
-// button at its top right go in and out, as Escape goes out. Full screen
-// belongs to Now Playing: closing it, or hiding the window, leaves it.
+// The window can take the whole screen, the taskbar too: F11, from any
+// page, or the button at Now Playing's top right go in and out, as Escape
+// goes out. Hiding the window or quitting leaves it, so that it never
+// comes back covering the screen.
 
 var (
 	iconFullScreen = strokeIcon(`<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>`)
