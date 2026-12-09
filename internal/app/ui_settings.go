@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -1095,6 +1096,44 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 				}
 			})
 		})
+		// The app's icon as it runs: a preview of each, the one chosen
+		// ringed. The listener's own asks for a picture, and for another
+		// once it is the one chosen.
+		where := "任务栏"
+		if runtime.GOOS == "darwin" {
+			where = "程序坞"
+		}
+		k.row("应用图标", "Cloudy 开着时"+where+"里的图标，跟着浅色、深色换配色；桌面和开始菜单里的快捷方式不变", func() {
+			dark := c.Theme().Dark
+			ui.Row(c.Key("icons")).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, l := range iconLooks {
+					on := s.IconLook == l.id
+					var bmp *ui.Bitmap
+					label := "应用图标：" + l.label
+					tip := label
+					if l.id == "custom" {
+						_, bmp = readCustomIcon(a.customIconAt)
+						switch {
+						case bmp == nil:
+							label = "选一张图片做应用图标"
+						case on:
+							label = "换一张图片做应用图标"
+						}
+						tip = label + "\n" + customIconTip
+					} else {
+						bmp = brandBitmap(l.id, dark)
+					}
+					if a.iconSwatch(c.Key("icon-"+l.id), ink, label, tip, on, bmp) {
+						if l.id == "custom" && (bmp == nil || on) {
+							a.pickCustomIcon()
+							continue
+						}
+						s.IconLook = l.id
+						a.changed()
+					}
+				}
+			})
+		})
 	})
 }
 
@@ -1119,6 +1158,33 @@ func (a *app) accentSwatch(c *ui.Context, ink paneInk, label string, on bool, fi
 		}
 		d := ui.Box(c.Key("dot")).Size(dot, dot).Radius(999).Border(0.5, ink.line)
 		fill(d)
+	})
+	return b.Clicked()
+}
+
+// iconSwatch is a preview of an app icon: the icon at 26, ringed while it
+// is chosen and lifting a little under the pointer, or a plus where there
+// is no picture yet. It reports a click.
+func (a *app) iconSwatch(c *ui.Context, ink paneInk, label, tip string, on bool, bmp *ui.Bitmap) bool {
+	const box, icon = 34, 26
+	b := ui.ButtonBase(c).Size(box, box).Radius(8).Center().FocusRing(false).Label(label).Tooltip(tip)
+	ring := b.AnimateTo("ring", b2f(on), motionHover)
+	pose := ui.Pose{}
+	if b.Hovered() && !on {
+		pose.Scale = 1.08
+	}
+	b.AnimatePose(a.pressedLift(b, pose), motionHover)
+	b.Children(func() {
+		if ring > 0.01 {
+			ui.Box(c.Key("ring")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(8).Border(2, ink.text.Alpha(ring)).PassThrough()
+		}
+		if bmp == nil {
+			ui.Box(c.Key("none")).Size(icon-2, icon-2).Radius(8).Background(ink.hover).Center().Children(func() {
+				ui.Icon(c, iconPlus).Size(12, 12).TextColor(ink.muted)
+			})
+			return
+		}
+		ui.Image(c.Key("icon"), bmp).Size(icon, icon).Fit(ui.Contain)
 	})
 	return b.Clicked()
 }

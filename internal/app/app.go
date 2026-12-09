@@ -310,6 +310,8 @@ type app struct {
 	deskWin, miniWin      *mygo.Window       // the windows that float, once opened
 	splashed              bool               // the record has come in, as the app started
 	splashAt              time.Time          // when it started to
+	appIconKey            string             // which icon the taskbar or Dock was given (syncAppIcon)
+	customIconAt          time.Time          // when the listener's own icon was last chosen, to read it again
 	miniScrub             scrubState         // the progress of the mini window
 	morph                 floatMorph         // the player on its way to or from it
 	deskBtn               ui.Rect            // the player bar's button of the desktop lyrics, while it shows
