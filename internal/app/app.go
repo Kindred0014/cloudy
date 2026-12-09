@@ -557,8 +557,8 @@ func Run() error {
 		a.pl.LocalFile = a.localFileFor
 		a.noteDownloadsAtStart()
 		a.pl.Listened = func(t netease.Track, played time.Duration, ended bool) {
-			a.listened(t, played, ended)
-			a.keepListened(t, played, ended, time.Now())
+			told := a.listened(t, played, ended)
+			a.keepListened(t, played, ended, told, time.Now())
 			a.remember(t, played, ended)
 			if ended {
 				a.together.natural = true

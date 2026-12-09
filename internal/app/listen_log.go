@@ -24,8 +24,8 @@ import (
 // Sunday to Saturday by Beijing's clock, its days turning at Beijing's
 // midnight.
 //
-// NetEase's own figures are no help for Cloudy's plays: it drops the plays
-// Cloudy tells it within a day (backlog H5, #451).
+// How long a week was listened to comes from NetEase where it was told of
+// every play (listen_netease.go).
 
 // listenEntry is one play of a song.
 type listenEntry struct {
@@ -43,6 +43,9 @@ type listenEntry struct {
 	DevID string `json:"di,omitempty"`
 	// Src is where Cloudy played it from (listenSources), if known.
 	Src string `json:"src,omitempty"`
+	// Told says NetEase was told of this play of Cloudy's, in a way it
+	// keeps.
+	Told bool `json:"n,omitempty"`
 }
 
 func (e *listenEntry) at() time.Time { return time.UnixMilli(e.At) }
@@ -72,6 +75,10 @@ type listenState struct {
 	total      netease.ListenTotal
 	allAt      time.Time
 	allLoading bool
+
+	// NetEase's figures of the weeks, by week start (listen_netease.go).
+	netWeeks   map[int64]netWeek
+	netLoading bool
 
 	reports map[int64]*weekReport // worked out, by week start, for gen
 	repGen  int
@@ -140,6 +147,7 @@ func (a *app) ledger() *listenState {
 		writeLedgerMeta(uid, since)
 	}
 	l.plays, l.since = plays, since
+	l.netWeeks = readNetWeeks(uid)
 	l.gen++
 	return l
 }
@@ -268,6 +276,8 @@ var ledgerWrites struct {
 	sync.Mutex
 	gen  int64
 	last map[string]int64
+	// pending counts the writes not done yet, for tests to wait on.
+	pending sync.WaitGroup
 }
 
 // writeLedgerWeeks writes the weeks of plays named, off the main thread.
@@ -294,7 +304,9 @@ func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 		ledgerWrites.gen++
 		gen := ledgerWrites.gen
 		ledgerWrites.Unlock()
+		ledgerWrites.pending.Add(1)
 		go func() {
+			defer ledgerWrites.pending.Done()
 			w := &ledgerWrites
 			w.Lock()
 			defer w.Unlock()
@@ -440,7 +452,7 @@ func ledgerNote(uid int64, format string, args ...any) {
 }
 
 // keepListened keeps a song played in Cloudy, once heard long enough.
-func (a *app) keepListened(t netease.Track, played time.Duration, ended bool, now time.Time) {
+func (a *app) keepListened(t netease.Track, played time.Duration, ended, told bool, now time.Time) {
 	if !countsAsSong(&t) || (!ended && played < listenAfter) {
 		return
 	}
@@ -448,7 +460,7 @@ func (a *app) keepListened(t netease.Track, played time.Duration, ended bool, no
 	if ended && t.Duration > 0 {
 		secs = int(t.Duration / 1000)
 	}
-	a.keepPlay(listenEntry{Track: keptTrack(t), At: now.Add(-time.Duration(secs) * time.Second).UnixMilli(), Secs: secs, Src: a.listen.src})
+	a.keepPlay(listenEntry{Track: keptTrack(t), At: now.Add(-time.Duration(secs) * time.Second).UnixMilli(), Secs: secs, Src: a.listen.src, Told: told})
 }
 
 // Where the queue playing came from, as the ledger keeps it, and what the

@@ -176,3 +176,19 @@ func TestScrobbleNCBLStarts(t *testing.T) {
 		t.Fatal("repeat not told")
 	}
 }
+
+// Only the desktop client's log counts as told to NetEase, the web log's
+// plays being dropped within a day.
+func TestScrobbleToldOnlyAsDesktopClient(t *testing.T) {
+	old := scrobble
+	scrobble = func(int64, int64, int) error { return nil }
+	defer func() { scrobble = old }()
+	defer func(way string) { netease.ScrobbleWay = way }(netease.ScrobbleWay)
+	netease.ScrobbleWay = "weblog"
+	a := newTestApp()
+	a.profile = &netease.Profile{UserID: 42}
+	a.settings.Scrobble = true
+	if a.listened(netease.Track{ID: 7, Duration: 200000}, time.Minute, false) {
+		t.Fatal("a web log play counted as told")
+	}
+}

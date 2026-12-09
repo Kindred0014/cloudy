@@ -17,6 +17,7 @@ import (
 // gives listenDir a folder of its own.
 func init() {
 	listenDir = func() (string, error) { return "", errors.New("tests keep no ledger") }
+	weekMinutes = func(time.Time, bool) ([7]int, bool, error) { return [7]int{}, false, nil }
 }
 
 // withPlays gives a the ledger plays, kept since long ago.
@@ -147,10 +148,10 @@ func TestListenKeepsPlays(t *testing.T) {
 	song := netease.Track{ID: 5, Name: "英雄", Duration: 202000}
 	now := time.Date(2026, 11, 25, 20, 0, 0, 0, beijing)
 	a.listen.src = "search"
-	a.keepListened(song, 20*time.Second, false, now)
-	a.keepListened(song, 90*time.Second, false, now)
-	a.keepListened(song, 202*time.Second, true, now.Add(time.Hour))
-	a.keepListened(netease.Track{ID: 6, ProgramID: 9, Duration: 600000}, time.Minute, true, now)
+	a.keepListened(song, 20*time.Second, false, false, now)
+	a.keepListened(song, 90*time.Second, false, false, now)
+	a.keepListened(song, 202*time.Second, true, false, now.Add(time.Hour))
+	a.keepListened(netease.Track{ID: 6, ProgramID: 9, Duration: 600000}, time.Minute, true, false, now)
 	l := a.ledger()
 	if len(l.plays) != 2 || l.plays[0].Secs != 90 || l.plays[1].Secs != 202 || l.plays[0].Src != "search" {
 		t.Fatalf("plays %+v", l.plays)
