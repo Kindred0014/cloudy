@@ -222,6 +222,29 @@ type choice struct {
 	why   string
 }
 
+// djIntro reports whether a song beginning as s, at full level at once, does
+// so as a dance track does for a DJ to mix it in: on a beat the model heard
+// from its first bar, in bars of an even number of beats, as the song
+// ending does, and at a tempo it can be bent to. Its level is the kick and
+// the bass, not a chorus: a pop song that opens on one is still cut into.
+func djIntro(out edge, s songStart, tempo tempoRel) bool {
+	in := s.edge
+	if !out.model || !in.model || len(in.beats) == 0 {
+		return false
+	}
+	even := func(m int) bool { return m == 2 || m == 4 }
+	if !even(out.meter) || !even(in.meter) {
+		return false
+	}
+	if in.beats[0] > s.lead+introBeat {
+		return false
+	}
+	return tempo == tempoLocked || tempo == tempoNear || tempo == tempoStretchable
+}
+
+// introBeat is how soon after its sound a dance track's first beat comes.
+const introBeat = time.Second
+
 // chooseStyle chooses how a song that ends as e says goes into one that
 // begins as s says, if known: in order, the first rule that holds.
 func chooseStyle(e songEnd, s songStart, known bool) choice {
@@ -251,6 +274,8 @@ func chooseStyle(e songEnd, s songStart, known bool) choice {
 	}
 	beats := e.edge.tempo() > 0
 	switch {
+	case known && s.hot && djIntro(e.edge, s, c.tempo.rel):
+		return decide(bassSwap, "the next song starts on a steady beat at a tempo this one meets, so they are mixed as a DJ would", 1)
 	case known && s.hot && beats:
 		return decide(beatCut, "the next song starts at full level, so this one is cut on a beat", 1)
 	case known && s.hot:
@@ -380,6 +405,7 @@ type shape struct {
 	tilt     [2]float64    // the next song's middle and top at first, in dB
 	echo     bool          // the song ending is thrown into an echo as it goes
 	stretch  float64       // the speed the song ending plays at, 1 for none
+	glide    time.Duration // of the song ending before at, over which it slides to stretch
 	beat     time.Duration // of the song ending, before it is bent; 0 unknown
 	stems    bool          // handed over voice by voice, the models' stems
 	why      string

@@ -197,7 +197,7 @@ func TestStretchBendsOnItsFrame(t *testing.T) {
 	src := &tone{hz: 220, rate: rate, frames: 4 * rate}
 	s := newStretch(src, 1)
 	s.SetPosition(0)
-	s.bend(rate, 1.1)
+	s.bend(rate, 0, 1.1)
 	var out []float32
 	buf := make([]float32, 2*1000)
 	for {
@@ -237,7 +237,7 @@ func TestStretchUnbend(t *testing.T) {
 	src := &tone{hz: 220, rate: 1000, frames: 4000}
 	s := newStretch(src, 1)
 	s.SetPosition(0)
-	s.bend(1000, 1.1)
+	s.bend(1000, 0, 1.1)
 	s.unbend()
 	buf := make([]float32, 2*4000)
 	n := 0
@@ -251,9 +251,9 @@ func TestStretchUnbend(t *testing.T) {
 	if n != 2*4000 || s.speed != 1 {
 		t.Errorf("unbent: %d frames at %v", n/2, s.speed)
 	}
-	s.bend(0, 1.1)
+	s.bend(0, 0, 1.1)
 	s.SetPosition(100)
-	s.bend(0, 1) // as unshape does
+	s.bend(0, 0, 1) // as unshape does
 	s.Read(buf[:200])
 	if s.speed != 1 {
 		t.Errorf("after a seek: %v", s.speed)
@@ -303,5 +303,38 @@ func TestPlainEndFades(t *testing.T) {
 	tr = plainEnd(e, shape{style: bassSwap, echo: true}, songStart{}, false, 178*sec)
 	if tr.out != 2*sec || tr.echo {
 		t.Errorf("two seconds left: %+v", tr)
+	}
+}
+
+// Slid to a speed over a glide, a song passes over as much of itself as the
+// glide's mean speed says, then plays on at the speed, without a step.
+func TestStretchGlides(t *testing.T) {
+	const rate = 44100
+	src := &tone{hz: 220, rate: rate, frames: 6 * rate}
+	s := newStretch(src, 1)
+	s.SetPosition(0)
+	s.bend(rate, 2*rate, 1.1)
+	var out []float32
+	buf := make([]float32, 2*1000)
+	for {
+		n, err := s.Read(buf)
+		out = append(out, buf[:n]...)
+		if err == io.EOF || n == 0 {
+			break
+		}
+	}
+	// Two seconds heard pass over 2.1 of the song; the 2.9 left take
+	// 2.9/1.1.
+	want := 3*rate + int64(math.Round(2.9*rate/1.1))
+	if d := int64(len(out)/2) - want; d < -2*stretchN || d > 2*stretchN {
+		t.Errorf("%d frames, want about %d", len(out)/2, want)
+	}
+	if d := s.Len() - want; d < -64 || d > 64 {
+		t.Errorf("Len %d, want about %d", s.Len(), want)
+	}
+	for i := rate - 10; i < len(out)/2-1-2*stretchN; i++ {
+		if d := math.Abs(float64(out[2*i+2] - out[2*i])); d > 0.03 {
+			t.Fatalf("a step of %v at frame %d", d, i)
+		}
 	}
 }

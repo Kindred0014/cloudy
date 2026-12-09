@@ -240,3 +240,22 @@ func TestSmartRoundAgain(t *testing.T) {
 		t.Fatal("went round twice")
 	}
 }
+
+// An end armed for a song that is no longer next is let go: the next one
+// now is planned afresh, not crossed into on the other's plan.
+func TestSmartLetsGoForANewNext(t *testing.T) {
+	p, _ := smartPlayer(t, songEnd{quiet: time.Second, end: time.Second, length: 60 * time.Second}, true)
+	p.pre.start, p.pre.startOK = songStart{}, true
+	at(p, 100*time.Millisecond)
+	if !p.isArmed() || p.armed.pre != p.pre {
+		t.Fatal("not armed for the next song")
+	}
+	// Armed as for a song that was next before this one.
+	was := &preload{}
+	p.armed.pre = was
+	at(p, 100*time.Millisecond)
+	if p.isArmed() && p.armed.pre == was {
+		t.Fatal("still armed for the song that was next")
+	}
+	at(p, 900*time.Millisecond) // on to it, the files let go as they are
+}

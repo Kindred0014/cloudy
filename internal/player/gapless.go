@@ -311,6 +311,11 @@ func (p *Player) watchEnd(gen int, out *audio.Player, length time.Duration, done
 		if p.Stems != nil {
 			lead += stemLead
 		}
+		if p.Beats != nil {
+			// Its plan wanted before the song ending starts to slide to
+			// the next one's tempo, not as the join starts.
+			lead += glideLead
+		}
 	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
@@ -436,6 +441,11 @@ type armed struct {
 	at, d time.Duration
 	join  *shape
 	in    *stemPlan // how the next one's stems come in, nil for none
+	// A smart join's plan as armed, and the next song it is for: the
+	// crossing keeps to it, the next song changed it is let go.
+	plan  *transition
+	pre   *preload
+	known bool // the plan knew where the next song starts
 }
 
 // A crossing is a track coming in under another: from the moment that
@@ -458,14 +468,16 @@ func (p *Player) arm(at, d time.Duration, join *shape) {
 		return
 	}
 	m := deckMix{from: dk.frame(at), n: dk.frames(d), gain: powerOut, speed: 1}
+	if join != nil {
+		// Slid to its speed by the join's start, at heard.
+		m.speed, m.glide = join.stretch, dk.frames(join.slid())
+	}
 	if join != nil && join.stems {
 		// The stems hand over; the deck plays whole to the join's end.
 		m.gain = stemsOut
-		m.speed = join.stretch
 	} else if join != nil {
 		m.gain = joinOut(join.together)
 		m.tones, _ = joinTones(*join)
-		m.speed = join.stretch
 		if join.echo {
 			m.repeat = throwRepeat(bentBeat(join))
 		}

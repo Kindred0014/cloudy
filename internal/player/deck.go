@@ -33,13 +33,15 @@ type deck struct {
 // A deckMix is how a deck is shaped through a join: its gain, and its regions
 // with tones, over n frames from frame from; thrown into an echo repeat
 // apart as it is taken away, at frame from+n, if repeat is not 0; and
-// played at speed from frame from on.
+// played at speed from frame from on, slid there over the glide frames
+// before it.
 type deckMix struct {
 	from, n int64
 	gain    func(float64) float64
 	tones   [3]toneCurve
 	repeat  time.Duration
 	speed   float64
+	glide   int64
 }
 
 // A curve is a value over the frames of a track: f at the share of the way
@@ -101,7 +103,10 @@ func (d *deck) join(m deckMix) {
 		d.echo = newThrow(d.rate, from+m.n, m.repeat)
 	}
 	if d.st != nil && m.speed > 0 && m.speed != 1 {
-		d.st.bend(from, m.speed)
+		// A glide whose start was read starts from the next frame instead,
+		// as short as it has to be to end where it was to.
+		at := max(m.from-m.glide, d.pos)
+		d.st.bend(at, max(0, from-at), m.speed)
 	}
 }
 
