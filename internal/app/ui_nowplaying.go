@@ -350,13 +350,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 		// Calm, the room under the column for the lyrics' tools is gone.
 		foot := lerp(npRowFoot, npCalmFoot, lay)
 		padX := npSideX(w)
-		// The comments, out, take their room from the pane's right, where
-		// the window has it to spare.
-		padR := padX + a.npDrawer*npDrawerRoom(w)
-		a.more.npPaneW = w - padX - padR - side - npGapX(w)
+		// The comments, out, come over the pane rather than take its room:
+		// the lyrics keep the width, and the lines, they had without them
+		// (the user, 2026-12-08: the drawer pushed them to the middle).
+		a.more.npPaneW = w - 2*padX - side - npGapX(w)
 		tabs := npTabsRow(c, w)
 		npFade(reveal(tabs, pointerIn), npCalmFade(calm)).Children(func() { a.paneTabs(c, tabs) })
-		row := ui.Row(c.Key("np-row")).Grow(1).Padding(0, padR, foot, padX).Gap(npGapX(w)).AlignItems(ui.Stretch)
+		row := ui.Row(c.Key("np-row")).Grow(1).Padding(0, padX, foot, padX).Gap(npGapX(w)).AlignItems(ui.Stretch)
 		row.Children(func() {
 			var coverTop float32
 			var volume ui.Element
