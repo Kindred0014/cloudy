@@ -126,7 +126,7 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 	cur := lyrics.Index(lines, pos)
 	// Under a hot comment there is nothing to move: the quiet asks for
 	// the frame where it ends.
-	if pl.Playing() && !(quiet && dim > 0.98) {
+	if pl.Playing() && !(quiet && dim > 0.98) && a.settings.StageStyle != "chisu" {
 		// 倾诉 shows a part of a line a little before it is sung.
 		lead := 80 * time.Millisecond
 		if a.settings.StageStyle == "tilt" {
@@ -154,6 +154,11 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 				room = ui.Rect{W: w, H: h - foot}
 			}
 			lb.Children(func() {
+				// 尺素 writes the whole song on one page.
+				if a.settings.StageStyle == "chisu" {
+					a.chisuStage(c, lines, pos, accent)
+					return
+				}
 				// The line before goes as the new one comes.
 				if cur > 0 {
 					gone := float32((pos - lines[cur].At).Seconds()) / 0.4
@@ -179,7 +184,8 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 				} else if cur >= 0 && lines[cur].Roman != "" && a.settings.LyricRoman {
 					ui.Text(c.Key("roman"), lines[cur].Roman).FontSize(18).FontWeight(600).TextColor(white.Alpha(0.72)).TextAlign(ui.Center)
 				}
-				if cur+1 < len(lines) {
+				// 尺素 keeps what is not sung yet unseen.
+				if cur+1 < len(lines) && a.settings.StageStyle != "chisu" {
 					ui.Text(c.Key("next"), lines[cur+1].Text).FontSize(14).TextColor(white.Alpha(0.32)).TextAlign(ui.Center).SingleLine()
 				}
 			})

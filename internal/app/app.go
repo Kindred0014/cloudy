@@ -249,8 +249,11 @@ type app struct {
 	// is lyricClock for the desktop lyrics, whose frames come at times
 	// of their own.
 	lyricClock lyricClock
-	sweepLaid  [4]*sweepLayout
-	deskClock  lyricClock
+	// chisu is the page 尺素 last laid out, and chisuCam its camera.
+	chisu     *chisuPage
+	chisuCam  chisuCam
+	sweepLaid [4]*sweepLayout
+	deskClock lyricClock
 	// deskLit is how many characters of the line sung standing on the
 	// desktop have been sung, while it is laid out, or -1 (deskColumn).
 	deskLit float32

@@ -16,7 +16,7 @@ func TestStageStyleMenu(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	for _, c := range []struct{ item, want string }{{"云阶", "partita"}, {"倾诉", "tilt"}, {"流光", ""}} {
+	for _, c := range []struct{ item, want string }{{"云阶", "partita"}, {"倾诉", "tilt"}, {"尺素", "chisu"}, {"流光", ""}} {
 		if err := tt.Click("律动效果"); err != nil {
 			t.Fatal(err)
 		}

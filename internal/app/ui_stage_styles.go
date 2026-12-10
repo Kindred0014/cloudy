@@ -22,6 +22,7 @@ var stageStyles = []struct{ id, label string }{
 	{"", "流光"},
 	{"partita", "云阶"},
 	{"tilt", "倾诉"},
+	{"chisu", "尺素"},
 }
 
 // stageStyleButton names the stage's style, and opens the menu of the
@@ -54,10 +55,14 @@ func (a *app) stageStyleButton(c *ui.Context) {
 			a.settings.save()
 		}})
 	}
-	a.menuBelow(b, false, [][]menuAction{styles, {{label: "火花", checked: a.settings.StageSparks, do: func() {
+	groups := [][]menuAction{styles}
+	if a.settings.StageStyle == "chisu" {
+		groups = append(groups, a.chisuMenu())
+	}
+	a.menuBelow(b, false, append(groups, []menuAction{{label: "火花", checked: a.settings.StageSparks, do: func() {
 		a.settings.StageSparks = !a.settings.StageSparks
 		a.settings.save()
-	}}, {label: "更多歌词设置…", do: func() { a.openSettingsAt(settingsLyrics) }}}}, nil)
+	}}, {label: "更多歌词设置…", do: func() { a.openSettingsAt(settingsLyrics) }}}), nil)
 }
 
 // sparkTime is how long a word's sparks fly.
