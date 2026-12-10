@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/ai"
+	"netease-music-mygo/internal/lyrics"
 )
 
 // The AI features talk to a vendor the listener chose, with their own key
@@ -71,6 +72,11 @@ type aiState struct {
 	testBad bool
 
 	dialog aiDialog
+
+	job     aiLyricsJob         // the AI's translation of a song's lyrics
+	kept    map[string]aiLyrics // the translations kept, by aiLyricsKey
+	filled  *lyrics.Line        // the lyrics last looked at for one kept
+	filledN int
 }
 
 // aiDialog asks for a key, or for a model's name.

@@ -15,6 +15,7 @@ const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
 	a.mk.frame++
+	a.aiLyricsSync()
 	a.mk.cards = 0
 	// Poll quietly while the real window is open. Testers do not start
 	// background account requests just by drawing a frame.

@@ -322,6 +322,16 @@ func (a *app) lyricTools(c *ui.Context, id int64, at ui.Rect, set lyricToolSet) 
 						b.Background(white.Alpha(0.14))
 					}
 				}
+				// The AI's translation, for lyrics NetEase has none of
+				// (#419): asked for here, and marked once shown.
+				switch {
+				case a.aiLyricsBusy():
+					chip("ai", "正在用 AI 翻译歌词", 64, true, func() {}, word("翻译中…", 13))
+				case a.aiLyricsWanted():
+					chip("ai", "用"+a.aiVendorName()+"翻译这首歌的歌词（会发送歌词原文）", 64, false, a.translateLyrics, word("AI 翻译", 13))
+				case a.aiLyricsShown():
+					chip("ai", "这首歌的译文由 AI 生成", 64, true, func() {}, word("AI 译文", 13))
+				}
 			})
 		}
 	})
