@@ -591,8 +591,8 @@ func (a *app) npInfo(c *ui.Context, tr *netease.Track, titleSize float32) {
 	})
 }
 
-// npActions are the heart, the comments and, in a room, the two listening,
-// by what plays.
+// npActions are the heart, the comments, in a room the two listening, and
+// 添加到歌单, by what plays.
 func (a *app) npActions(c *ui.Context, tr *netease.Track, size float32) {
 	a.likeCountButton(c.Key("like"), tr, size, white.Alpha(0.7))
 	a.commentCountButton(c.Key("comment-count"), tr, size, white.Alpha(0.7))
@@ -601,7 +601,7 @@ func (a *app) npActions(c *ui.Context, tr *netease.Track, size float32) {
 		// does too).
 		a.togetherAvatars(c.Key("together"), size, white, ui.RGB(40, 36, 46))
 	}
-	a.dislikeButton(c, tr, size, white.Alpha(0.7))
+	a.npAddButton(c, tr, size, white.Alpha(0.7))
 }
 
 // npControls are the progress, the times by it, play and the volume, under
@@ -845,7 +845,7 @@ func (a *app) stageBar(c *ui.Context, tr *netease.Track, art *artwork, accent ui
 				})
 				a.likeCountButton(c.Key("like"), tr, 17, white.Alpha(0.6))
 				a.commentCountButton(c.Key("comment-count"), tr, 17, white.Alpha(0.6))
-				a.dislikeButton(c, tr, 17, white.Alpha(0.6))
+				a.npAddButton(c, tr, 17, white.Alpha(0.6))
 				a.songMenu(c.Key("more"), tr, 17, white.Alpha(0.6)).Margin(0, 0, 0, -10)
 			})
 			a.transport(c, white, white.Alpha(0.45), white, 22)
