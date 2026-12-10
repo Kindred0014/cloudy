@@ -27,9 +27,10 @@ import (
 // the same C in flat colours, or a picture of the listener's own, each in
 // a light and a dark colouring that follow the app's theme. It goes on the
 // taskbar (the window's icon) and the Dock while the app runs, in the
-// about card and in the start; the shortcuts, the Start menu and Finder
-// keep the icon the app was built with (icon/main.go). A build that is not
-// the release ("Cloudy Test") has a warm icon on the taskbar and the Dock
+// about card and in the start; on Windows also on the shortcuts to the
+// app, whose icon the taskbar shows over the window's (app_icon_windows.go).
+// Finder keeps the icon the app was built with (icon/main.go). A build that
+// is not the release ("Cloudy Test") has a warm icon on the taskbar and the Dock
 // instead of the gradient, to tell it from the release beside it; in the
 // window it shows the icons as the release does, to be tried.
 
@@ -156,9 +157,7 @@ func (a *app) syncAppIcon(dark bool) {
 	}
 	first := a.appIconKey == ""
 	a.appIconKey = key
-	if first && look == "" && !dark && !testBuild() {
-		return
-	}
+	built := look == "" && !dark && !testBuild() // the icon the app was built with
 	data := custom
 	if data == nil {
 		var err error
@@ -166,9 +165,60 @@ func (a *app) syncAppIcon(dark bool) {
 			return
 		}
 	}
+	if canSetShortcutIcon {
+		// From the start too: an install or an update writes the shortcuts
+		// anew, with the icon the app was built with.
+		shortcut := data
+		if built {
+			shortcut = nil
+		}
+		syncShortcutIcon(shortcut)
+	}
+	if first && built {
+		return
+	}
 	if err := mygo.App.Dock.SetIcon(data); err != nil {
 		log.Println("app icon:", err)
 	}
+}
+
+// shortcutIcon is the icon the shortcuts are to show, which a goroutine
+// gives them, one change at a time, the last asked for winning.
+var shortcutIcon struct {
+	sync.Mutex
+	want    []byte
+	pending bool
+	running bool
+}
+
+// syncShortcutIcon has the shortcuts to the app show icon, a PNG, or the
+// icon the app was built with for nil, off the main thread.
+func syncShortcutIcon(icon []byte) {
+	s := &shortcutIcon
+	s.Lock()
+	s.want, s.pending = icon, true
+	if s.running {
+		s.Unlock()
+		return
+	}
+	s.running = true
+	s.Unlock()
+	go func() {
+		for {
+			s.Lock()
+			if !s.pending {
+				s.running = false
+				s.Unlock()
+				return
+			}
+			icon := s.want
+			s.pending = false
+			s.Unlock()
+			if err := setShortcutIcon(icon); err != nil {
+				log.Println("shortcut icon:", err)
+			}
+		}
+	}()
 }
 
 // customIconMin is the least side of a picture for an icon: smaller, it
