@@ -137,6 +137,16 @@ try {
     console.log("Update channels verified");
   }
 
+  // The AI page: a vendor to choose, the isolated profile's own among
+  // them, which answers without anyone's key.
+  const aiCategory = r => r.nodes.find(n => n.label === "设置分类：AI" && !n.offscreen);
+  await input("activate", { element: aiCategory(await until(() => readNodes("设置分类：AI"), aiCategory, "AI category not found")).id });
+  const vendor = r => r.nodes.find(n => n.role === "popup_button" && n.label === "服务商" && !n.offscreen);
+  await input("activate", { element: vendor(await until(() => readNodes("服务商"), vendor, "no AI vendor choice")).id });
+  await until(() => readNodes("测试服务商"), r => r.nodes.some(n => n.label === "测试服务商（仅隔离实例）"), "the isolated profile's AI vendor isn't offered");
+  await input("key", { key: "Escape" });
+  console.log("AI settings verified");
+
   await app("navigate", { page: "downloads" });
   assert.equal((await state()).page, "downloads");
   await app("play_sample");

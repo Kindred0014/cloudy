@@ -128,6 +128,7 @@ type app struct {
 	accountShut    time.Time // when a press outside put the account menu away
 	dm             privateMessagesState
 	naming         nameDialog     // the name of a playlist asked for
+	ai             aiState        // the AI vendor, its key, and its test
 	deleting       deleteDialog   // whether to delete a playlist, asked
 	signingOut     bool           // whether to sign out, asked
 	liked          map[int64]bool // the songs the listener likes
@@ -524,6 +525,7 @@ func Run() error {
 			a.settings.GlobalKeys = false
 			a.settings.UpdateChecks = false
 			a.settings.Volume = isolatedVolume()
+			a.startFakeAI()
 		}
 		a.sideFold()
 		netease.StartDiagLog(mygo.App.Version())
