@@ -147,6 +147,7 @@ func TestCadenzaFitsTheStage(t *testing.T) {
 				}
 				r, ok := tt.Find(word)
 				if !ok {
+					t.Errorf("%v %q: %q does not show", size, text, word)
 					continue
 				}
 				if r.X < 0 || r.X+r.W > float32(size[0]) || r.Y < 0 {
@@ -154,6 +155,34 @@ func TestCadenzaFitsTheStage(t *testing.T) {
 				}
 				if r.Y+r.H > trans.Y {
 					t.Errorf("%v %q: %q down to %v, over the translation at %v", size, text, word, r.Y+r.H, trans.Y)
+				}
+			}
+			// Sung and settled, as drawn, no word runs into another: with
+			// the fonts the window has, not only a test's measure (an
+			// English line overlapped so in the first test build).
+			a.pl.Hold(l.Words[len(l.Words)-1].End + 1500*time.Millisecond)
+			tt.Frame()
+			seen := map[string]int{}
+			for _, w := range l.Words {
+				seen[strings.TrimSpace(w.Text)]++
+			}
+			var rects []ui.Rect
+			var names []string
+			for word, n := range seen {
+				if r, ok := tt.Find(word); ok && n == 1 && word != "" {
+					rects, names = append(rects, r), append(names, word)
+				}
+			}
+			for i := range rects {
+				for j := i + 1; j < len(rects); j++ {
+					p, q := rects[i], rects[j]
+					ox := min(p.X+p.W, q.X+q.W) - max(p.X, q.X)
+					oy := min(p.Y+p.H, q.Y+q.H) - max(p.Y, q.Y)
+					// Lines of text are taller than their letters: half
+					// the box down is still clear ink.
+					if ox > 2 && oy > min(p.H, q.H)*0.5 {
+						t.Errorf("%v %q: %q and %q overlap by %.0f×%.0f", size, text, names[i], names[j], ox, oy)
+					}
 				}
 			}
 		}

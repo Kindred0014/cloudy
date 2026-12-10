@@ -47,10 +47,13 @@ type cadenzaLayout struct {
 	crowded bool
 }
 
-// cadenzaKey tells one layout from another.
+// cadenzaKey tells one layout from another: the line, as lyrics replaced
+// in place (the listener's own, say) give another, its words, the fonts
+// set, and the room.
 type cadenzaKey struct {
-	at          time.Duration
-	text, face  string
+	line        *lyrics.Line
+	words       int
+	fonts       string
 	width, room float32
 }
 
@@ -98,8 +101,9 @@ func isCJK(text string) bool {
 // at size f in rows at most wide across, measure giving the size of a
 // text: first as rows would set them, then the hero in the middle and the
 // rest each moved to the nearest place clear of those set before it,
-// searched in widening rings, as Folia's buildWordPlacements does.
-func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word, seed float64, f, wide float32) cadenzaLayout {
+// searched in widening rings, as Folia's buildWordPlacements does, as far
+// as spread times Folia's reach.
+func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word, seed float64, f, wide, spread float32) cadenzaLayout {
 	n := len(words)
 	texts := make([]string, n)
 	widths, advances := make([]float32, n), make([]float32, n)
@@ -118,8 +122,8 @@ func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word,
 	// The rows the line would be set in, and where each word starts in
 	// its row.
 	type spot struct {
-		row     int
-		x, rowW float32
+		row int
+		x   float32
 	}
 	spots := make([]spot, n)
 	var rowWidths []float32
@@ -199,8 +203,13 @@ func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word,
 		room += (max(widths[i], f*0.18)*scale*grow + 2*pad) * (f*scale*0.95*fill + 2*pad)
 	}
 	tall := room / (right - left) * 0.75
-	top, bottom := -max(total*0.9, lineH*1.6, tall), max(total*0.9, lineH*1.45, tall)
+	top, bottom := -max(total*0.9, lineH*1.6, tall)*spread, max(total*0.9, lineH*1.45, tall)*spread
+	left, right = left*spread, right*spread
 	for _, i := range order {
+		if texts[i] == "" {
+			// A space alone moves the row on, and takes no place.
+			continue
+		}
 		isHero := i == hero
 		scale, grow, fill, pad := float32(1.01), float32(1.26), float32(1.24), float32(8)
 		if isHero {
@@ -233,10 +242,10 @@ func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word,
 				py += dy / nd * push * 0.92
 			}
 		}
-		reach := max(lineH*2.2, cw*0.75, 56, tall*1.2)
+		reach := max(lineH*2.2, cw*0.75, 56, tall*1.2) * spread
 		squash := float32(0.92)
 		if isHero {
-			reach, squash = max(20, lineH*0.5), 0.8
+			reach, squash = max(20, lineH*0.5)*spread, 0.8
 		}
 		turn0 := float64(0)
 		if hero >= 0 && !isHero {
@@ -321,9 +330,9 @@ func cadenzaPlaces(measure func(string) (float32, float32), words []lyrics.Word,
 }
 
 // cadenzaFit lays out l on 心象 on a stage w by h, measure giving the
-// size of a text at a size: smaller till the cloud fits, and narrower
-// till each word has a place of its own, which a long line may not have
-// as Folia sets it.
+// size of a text at a size: each word searching further for a place of
+// its own, which a long line may not have as Folia sets it, and smaller
+// till the cloud fits.
 func cadenzaFit(measure func(string, float32) (float32, float32), l *lyrics.Line, w, h float32) cadenzaLayout {
 	f := cadenzaSize(w, l)
 	avail := max(w-48, 120)
@@ -334,20 +343,21 @@ func cadenzaFit(measure func(string, float32) (float32, float32), l *lyrics.Line
 	}
 	wide := min(avail, max(min(220, avail), min(w*0.72*squeeze, 820)))
 	var lay cadenzaLayout
-	for range 10 {
-		lay = cadenzaPlaces(func(s string) (float32, float32) { return measure(s, f) }, l.Words, float64(l.At/time.Millisecond), f, wide)
+	spread := float32(1)
+	for range 16 {
+		lay = cadenzaPlaces(func(s string) (float32, float32) { return measure(s, f) }, l.Words, float64(l.At/time.Millisecond), f, wide, spread)
 		k := min(1, avail/max(lay.box.W, 1), h*0.9/max(lay.box.H, 1))
-		if k >= 0.97 && !lay.crowded || f <= 16 {
+		if !lay.crowded && k >= 0.97 || f <= 16 {
 			break
 		}
-		next := f * min(k*0.98, 1)
 		if lay.crowded {
-			// Folia's search keeps to about the rows' height: in more,
-			// narrower rows the words have more room up and down.
-			next = min(next, f*0.95)
-			wide = max(min(220, avail), wide*0.85)
+			// Folia's search keeps close to the rows: further out, every
+			// word finds a place of its own.
+			spread *= 1.25
 		}
-		f = max(16, next)
+		if k < 0.97 {
+			f = max(16, f*k*0.98)
+		}
 	}
 	return lay
 }
@@ -358,7 +368,9 @@ func (a *app) cadenzaLayoutOf(c *ui.Context, l *lyrics.Line, room ui.Rect) *cade
 	if a.lyricsOwnFont() {
 		face = a.lyricFamily()
 	}
-	key := cadenzaKey{at: l.At, text: l.Text, face: face, width: room.W, room: room.H}
+	s := &a.settings
+	fonts := strings.Join([]string{s.Font, s.FontLatin, s.FontJa, s.LyricFont, s.LyricFontLatin, s.LyricFontJa}, "|")
+	key := cadenzaKey{line: l, words: len(l.Words), fonts: fonts, width: room.W, room: room.H}
 	st := &a.cadenza
 	for _, k := range st.layouts {
 		if k.key == key {
@@ -400,16 +412,9 @@ func (a *app) cadenzaChoruses(lines []lyrics.Line) []netease.Chorus {
 	return st.chorus
 }
 
-// cadenzaEnergy is how loud the music is as the backdrop feels it, rising
-// over a half second and falling over more, for the cloud to float with:
-// as loud as most songs are when the backdrop is not following it.
-func (a *app) cadenzaEnergy(now time.Time) float32 {
-	sw := &a.backdropCache.swell
-	if sw.last.IsZero() || now.Sub(sw.last) > time.Second {
-		return 0.35
-	}
-	return 0.2 + 0.8*min(1, sw.bass)
-}
+// cadenzaEnd is when a word is done being sung, a short one given a
+// tenth of a second.
+func cadenzaEnd(w lyrics.Word) time.Duration { return max(w.End, w.Start+100*time.Millisecond) }
 
 // cadenzaEase is a value at t that rests at wait till from, eases towards
 // sing till to, then towards sung, k telling how fast: e^-k of the way
@@ -474,9 +479,12 @@ func (a *app) cadenzaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, room
 	}
 	lay := a.cadenzaLayoutOf(c, l, room)
 	t := float32(pos.Seconds())
-	energy, still := float32(0), a.motion == motionOff
-	if !still {
-		energy = a.cadenzaEnergy(c.Now())
+	// How much the cloud floats: Folia's for music about as loud as most
+	// is, the same at every moment, for seeking to show the frame playing
+	// would.
+	energy, still := float32(0.35), a.motion == motionOff
+	if still {
+		energy = 0
 	}
 	// The cloud floats up and down, a little above the middle, kept in.
 	cx := room.W / 2
@@ -486,17 +494,18 @@ func (a *app) cadenzaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, room
 	chorus := false
 	lines, _ := a.shownLyrics()
 	for _, s := range a.cadenzaChoruses(lines) {
-		if l.At >= s.Start && l.At < s.End {
+		if l.At < s.End && l.End > s.Start {
 			chorus = true
 		}
 	}
 
 	// Waiting words under the sung, the word being sung over all.
 	rank := func(w lyrics.Word) int {
+		end := cadenzaEnd(w)
 		switch {
-		case pos >= w.Start-cadenzaLead && pos <= w.End:
+		case pos >= w.Start-cadenzaLead && pos <= end:
 			return 2
-		case pos > w.End:
+		case pos > end:
 			return 1
 		}
 		return 0
@@ -511,15 +520,15 @@ func (a *app) cadenzaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, room
 	}
 
 	grow := 1 + 0.05*(1-fade)
-	ui.Box(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
-		for n, i := range order {
-			a.cadenzaWord(c.Key(i), l.Words[i], lay.places[i], n, t, lay.f, cx, cy, energy, chorus, i == len(l.Words)-1, accent)
+	ui.Box(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
+		for _, i := range order {
+			a.cadenzaWord(c.Key(i), l.Words[i], lay.places[i], i, t, lay.f, cx, cy, energy, chorus, i == len(l.Words)-1, accent)
 		}
 	})
 }
 
 // cadenzaWord shows a word of a line on 心象 as it is at t, seconds into
-// the song, its place p, n its turn in drawing, f the line's size, the
+// the song, its place p, n its place in the line, f the line's size, the
 // cloud's middle at cx, cy.
 func (a *app) cadenzaWord(c *ui.Context, word lyrics.Word, p cadenzaPlace, n int, t, f, cx, cy, energy float32, chorus, last bool, accent ui.Color) {
 	text := strings.TrimSpace(word.Text)
@@ -528,7 +537,7 @@ func (a *app) cadenzaWord(c *ui.Context, word lyrics.Word, p cadenzaPlace, n int
 	}
 	start := float32(word.Start.Seconds())
 	from := float32((word.Start - cadenzaLead).Seconds())
-	to := float32(max(word.End, word.Start+100*time.Millisecond).Seconds())
+	to := float32(cadenzaEnd(word).Seconds())
 	singing := t >= from && t <= to
 
 	// Waiting: half its size, turned and unseen; sung: larger, sharp,
@@ -543,8 +552,9 @@ func (a *app) cadenzaWord(c *ui.Context, word lyrics.Word, p cadenzaPlace, n int
 	}
 	still := a.motion == motionOff
 	if singing && !still {
-		// Beating gently as it is sung.
-		scale *= 1 + float32(math.Sin(float64(t*10+start*5)))*0.04
+		// Beating gently as it is sung, from nothing and back to it.
+		depth := clamp01(min(t-from, to-t) / 0.15)
+		scale *= 1 + float32(math.Sin(float64(t*10+start*5)))*0.04*depth
 	}
 	drift := float32(0)
 	if t > to && !still {
@@ -571,7 +581,7 @@ func (a *app) cadenzaWord(c *ui.Context, word lyrics.Word, p cadenzaPlace, n int
 	color := white.Mix(accent, lit)
 
 	box := ui.Box(c).Absolute().Left(cx+p.x-p.w/2).Top(cy+p.y-p.h/2).
-		Translate(fx+p.dx*drift, fy+p.dy*drift).Rotate(turn+p.turn*drift).Scale(scale, scale).Opacity(opacity).PassThrough()
+		Rotate(turn+p.turn*drift).Scale(scale, scale).Translate(fx+p.dx*drift, fy+p.dy*drift).Opacity(opacity).PassThrough()
 	box.Children(func() {
 		// The body is rastered for its largest, the hero's beat included,
 		// as stageWordBody takes a word's largest as 1.54 times wordScale.
