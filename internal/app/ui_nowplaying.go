@@ -1140,7 +1140,8 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				}
 				a.placeLine(line, st, view, lag)
 				line.AnimatePose(ui.Pose{Scale: scale}, a.npLineMotion())
-				glows := on && a.settings.NpLight && !st.quiet
+				lights := a.settings.NpLight && !st.quiet
+				glows := on && lights
 				line.Children(func() {
 					// The line fades as a pose, in frames that only paint, rather
 					// than building the view at the display's rate as it does.
@@ -1200,11 +1201,19 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					// the text: in it, the depth blur clearing as the line came on
 					// cut the glow to the text's box, a hard-edged block for the
 					// first 0.3 s of each line (test.41).
-					if glows && hasSung {
+					// It is there, faded out, before the line is sung, and comes
+					// in on the text's own curve as the line does: built only
+					// then, it showed at once, at its full light while the text
+					// was still coming in faint, the glow ahead of the line.
+					if lights && hasSung {
 						if sb, lb := sungAt.LayoutBounds(), line.LayoutBounds(); sb.W > 0 && sb.H > 0 {
-							ui.Box(c.Key("glow-at")).Absolute().Left(sb.X-lb.X).Top(sb.Y-lb.Y).Size(sb.W, sb.H).PassThrough().Children(func() {
-								a.lineGlow(c, l, st)
-							})
+							at := ui.Box(c.Key("glow-at")).Absolute().Left(sb.X-lb.X).Top(sb.Y-lb.Y).Size(sb.W, sb.H).PassThrough()
+							fade := float32(1)
+							if glows {
+								fade = 0
+								at.Children(func() { a.lineGlow(c, l, st) })
+							}
+							at.AnimatePose(ui.Pose{Fade: fade}, ui.Animation{Duration: 380 * time.Millisecond})
 						}
 					}
 				})

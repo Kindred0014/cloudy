@@ -501,3 +501,16 @@ func (a *app) paintLineSung(p *ui.Painter, r ui.Rect, l lyrics.Line, st linesSty
 	}
 	paintSweep(p, lay, at, row, x, sweepPaint{dim: white.Alpha(0.38), bright: white, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x))})
 }
+
+// rowStart is how far across row k the line's words begin: 0 for none.
+func (l *sweepLayout) rowStart(k int) float32 {
+	start, any := float32(0), false
+	for _, segs := range l.words {
+		for _, s := range segs {
+			if s.row == k && (!any || s.x0 < start) {
+				start, any = s.x0, true
+			}
+		}
+	}
+	return start
+}

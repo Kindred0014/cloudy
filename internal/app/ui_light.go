@@ -106,6 +106,12 @@ func (a *app) glowLayer(c *ui.Context, key string, l lyrics.Line, st linesStyle,
 		if i < 0 {
 			return
 		}
+		feather := sweepEdge(st.size, lay.edgeRoom(i, row, x))
+		// Blurred, the light spreads as far ahead of where it is lit as
+		// behind: lit up to the singing, it showed on the glyphs not sung
+		// yet, ahead of the line. Lit a blur short of it, it is half as
+		// bright at the singing as behind, and fades out ahead.
+		x = glowBack(x, st.size*g.blur, lay.rowStart(row))
 		alpha := g.alpha
 		if l.Timed {
 			if past := pos - max(l.End, l.Words[len(l.Words)-1].End); past > 0 {
@@ -115,7 +121,7 @@ func (a *app) glowLayer(c *ui.Context, key string, l lyrics.Line, st linesStyle,
 		if alpha <= 0.002 {
 			return
 		}
-		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(alpha, 1)), swellRow: -1, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x)),
+		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(alpha, 1)), swellRow: -1, feather: feather,
 			trail: g.trail * st.size, rest: g.rest}
 		if l.Timed {
 			if v := wordSwell * g.swell * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
@@ -150,3 +156,10 @@ func drawBarGlow(p *ui.Painter, fill ui.Rect, cy float32, color ui.Color, gain f
 
 // glowGain is how far the listener has turned the glow up, 1 as it was tuned.
 func (a *app) glowGain() float32 { return float32(a.settings.GlowLevel) * 2 }
+
+// glowBack returns x moved back by blur, as far as start: where a light
+// blurred by blur is lit to, that it is no further ahead of the singing,
+// at x, than the line lit is.
+func glowBack(x, blur, start float32) float32 {
+	return max(x-blur, min(x, start))
+}
