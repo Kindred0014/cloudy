@@ -917,20 +917,38 @@ func (a *app) nowPlayingPreview(c *ui.Context, pinned bool) {
 }
 
 // latentSettings set 隐现 out, under its card while it is the backdrop
-// (on): a switch to set it out by hand, and turned on, what it sets, each
-// slider at its middle Folia's own. Turned off, it is as Folia sets it,
-// and keeps what was set for when it is turned on again.
+// (on): a row that opens what it sets, each slider at its middle Folia's
+// own. Values kept from before it opened (when it was a
+// switch, turned off) go back to Folia's as it is first opened.
 func (a *app) latentSettings(k *settingsKit, on bool) {
-	c, s := k.c, &a.settings
+	c, s, sv := k.c, &a.settings, &a.settingsView
+	if !on && !k.searching {
+		return
+	}
 	if s.Latent == nil {
 		d := defaultLatentTune()
 		s.Latent = &d
 	}
 	t := s.Latent
-	k.sub("自定义隐现", "打开后可以调隐现的图层、像素、流速和网格；关闭时用默认的样子，调过的值会留着", on, func() {
-		k.toggle("latent-tuned", "自定义隐现", &s.LatentTuned, false, nil)
+	open := sv.latentOpen
+	k.opens("latent-custom", "自定义隐现", "自定义隐现", "图层、像素、流速和网格", open, func() {
+		sv.latentOpen = !open
+		a.redraw()
 	})
-	shown := on && s.LatentTuned
+	if k.probe || k.searching {
+		a.latentRows(k, t, on)
+	} else {
+		drawer(c, "latent-parts", open, func() { a.latentRows(k, t, on) })
+	}
+}
+
+// latentRows are the rows latentSettings opens, which set t.
+func (a *app) latentRows(k *settingsKit, t *latentTune, shown bool) {
+	c, s := k.c, &a.settings
+	if !s.LatentTuned {
+		*t = defaultLatentTune()
+		s.LatentTuned = true
+	}
 	grain, mesh := t.Layers != 2, t.Layers != 1
 	const mid = "。滑块在中间（50%）是默认值"
 	// A layer not shown keeps its rows, dimmed.

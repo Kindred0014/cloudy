@@ -93,6 +93,7 @@ type settingsView struct {
 	fontLang     int                    // the language of the fonts the settings show (fontLangs)
 	confirmGlass bool                   // asking before enabling global liquid glass
 	materialOpen bool                   // the parts of the material show, to set each
+	latentOpen   bool                   // the rows that set 隐现 out show
 	thumbs       map[string]*sceneThumb // the backdrops' pictures on their cards
 	preview      npPreview              // Now Playing in small, at the head of its page
 	viewTop      float32                // the top of the page's view, as last laid out
