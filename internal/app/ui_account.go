@@ -536,8 +536,10 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []netease.Playlist,
 			}
 			ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint).Rotate(b.AnimateTo("turn", turn, motionFast))
 		})
-		if mine && iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(8).Clicked() {
-			a.newPlaylist(nil)
+		if mine {
+			if nb := iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(8); nb.Clicked() {
+				a.newPlaylistMenu(nb)
+			}
 		}
 	})
 	if *collapsed {

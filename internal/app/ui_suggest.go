@@ -154,6 +154,7 @@ func (a *app) searchField(c *ui.Context) {
 				if s.query == q {
 					shown.items = s.items
 				}
+				shown.paste = a.pastedList(q)
 			}
 			a.suggestShown = shown
 			a.growInside(c, panel, "suggest", grown, true, from, 8, 20, 360, 0, a.suggestList(c, shown, func(key, label string) ui.Element {
@@ -198,6 +199,12 @@ func (a *app) choose(key, q string) {
 		a.search(q)
 		return
 	}
+	if key == "ai-paste" {
+		a.dismissSuggestions()
+		a.openAIList(aiListPaste, a.pastedList(q))
+		a.findPasted()
+		return
+	}
 	for _, sg := range a.suggestions.items {
 		if sg.key != key {
 			continue
@@ -218,6 +225,7 @@ func (a *app) choose(key, q string) {
 // before, with no query, or the suggestions for q.
 type suggestShown struct {
 	q       string
+	paste   string // a list of songs pasted, for the AI to read
 	history []string
 	items   []suggestion
 }
@@ -252,6 +260,13 @@ func (a *app) suggestList(c *ui.Context, shown suggestShown, option func(key, la
 				ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted)
 				ui.Text(c, "搜索“"+q+"”").FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
 			})
+			// A list of songs pasted, with an AI to read it (#417).
+			if shown.paste != "" {
+				row("ai-paste", "用 AI 把这些整理成歌单").Children(func() {
+					ui.Icon(c, iconAI).Size(13, 13).TextColor(p.accent)
+					ui.Text(c, "用 AI 把这些整理成歌单").FontSize(13).FontWeight(500).TextColor(p.accent).SingleLine()
+				})
+			}
 			for _, sg := range shown.items {
 				row(sg.key, sg.kind+"："+sg.name).Children(func() {
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {

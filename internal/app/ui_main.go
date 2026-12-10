@@ -166,6 +166,7 @@ func (a *app) view(c *ui.Context) {
 	a.supportWallDialog(c)
 	a.shortcutEditorDialog(c)
 	a.aiDialogView(c)
+	a.aiListView(c)
 	a.fontPickerDialog(c)
 	a.effectsDialog(c)
 	a.lyricDownloadDialog(c)

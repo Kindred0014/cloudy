@@ -24,6 +24,9 @@ func fakeAIReply(r ai.Request) (ai.FakeReply, bool) {
 	if len(r.Messages) > 0 {
 		text = r.Messages[len(r.Messages)-1].Text
 	}
+	if strings.Contains(r.System, "歌单整理助手") {
+		return fakeSongs(text), true
+	}
 	if strings.Contains(r.System, "歌词翻译") {
 		return fakeLyrics(text, strings.Contains(r.System, "罗马音")), true
 	}
@@ -54,4 +57,26 @@ func fakeLyrics(text string, roman bool) ai.FakeReply {
 	}
 	b, _ := json.Marshal(out)
 	return ai.FakeReply{Text: []string{"```json\n", string(b), "\n```"}}
+}
+
+// fakeSongs "finds" the songs in pasted lines: each line a song, its
+// artist after " - " if any.
+func fakeSongs(text string) ai.FakeReply {
+	type song struct {
+		Title  string `json:"title"`
+		Artist string `json:"artist"`
+	}
+	var out struct {
+		Songs []song `json:"songs"`
+	}
+	for _, l := range strings.Split(text, "\n") {
+		for _, s := range strings.Split(l, "、") {
+			title, artist, _ := strings.Cut(strings.TrimSpace(s), " - ")
+			if title != "" {
+				out.Songs = append(out.Songs, song{title, artist})
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return ai.FakeReply{Text: []string{string(b)}}
 }

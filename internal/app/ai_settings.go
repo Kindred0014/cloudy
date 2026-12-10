@@ -72,6 +72,8 @@ type aiState struct {
 	testBad bool
 
 	dialog aiDialog
+	list   aiList // the AI's song list, its panel
+	pasted struct{ q, text string }
 
 	job     aiLyricsJob         // the AI's translation of a song's lyrics
 	kept    map[string]aiLyrics // the translations kept, by aiLyricsKey
