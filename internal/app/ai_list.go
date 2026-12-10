@@ -48,16 +48,20 @@ func (it *aiListItem) track() *netease.Track {
 
 // aiList is the panel of a list.
 type aiList struct {
-	open   bool
-	kind   aiListKind
-	text   string // what was pasted, or asked
-	busy   bool
-	stage  string // what it is doing, said
-	err    string
-	items  []aiListItem
-	cancel context.CancelFunc
-	gen    int
-	tokens int
+	open bool
+	kind aiListKind
+	text string // what was pasted, or asked
+	// pictures are screenshots to send as they are, where the system reads
+	// no text in them.
+	pictures [][]byte
+	shots    bool // the text is read from screenshots
+	busy     bool
+	stage    string // what it is doing, said
+	err      string
+	items    []aiListItem
+	cancel   context.CancelFunc
+	gen      int
+	tokens   int
 }
 
 // aiListSearch and aiListDetails are NetEase's, but for the tests'.
@@ -167,6 +171,9 @@ func (a *app) findPasted() {
 	l := &a.ai.list
 	client := a.aiClient()
 	chunks := pasteChunks(l.text)
+	if len(l.pictures) > 0 {
+		chunks = []string{""}
+	}
 	if client == nil || len(chunks) == 0 || l.busy {
 		return
 	}
@@ -185,7 +192,11 @@ func (a *app) findPasted() {
 					}
 				}
 			})
-			resp, err := client.Stream(ctx, aiPastePrompt(chunk), nil)
+			request := aiPastePrompt(chunk)
+			if len(l.pictures) > 0 {
+				request.Messages[0] = ai.Message{Role: ai.User, Text: "这些是歌单截图。", Images: l.pictures}
+			}
+			resp, err := client.Stream(ctx, request, nil)
 			var songs []songmatch.Query
 			if err == nil {
 				songs, err = parseSongs(resp.Text)
@@ -287,6 +298,9 @@ func (a *app) aiListView(c *ui.Context) {
 		panel.Width(560).TextColor(ink.text)
 		vendor := a.aiVendorName()
 		title, sub := "从文字导入歌单", "AI 找出文字里的歌，再到网易云逐首对上"
+		if l.shots {
+			title, sub = "从截图导入歌单", "截图里的字在这台电脑上认出来，AI 找出里面的歌，再到网易云逐首对上"
+		}
 		if l.kind == aiListAsk {
 			title, sub = "问 AI 要歌", "说说想听什么，AI 去网易云搜来给你"
 		}
@@ -300,7 +314,10 @@ func (a *app) aiListView(c *ui.Context) {
 			a.aiListRows(c, ink)
 		})
 		dialogFooter(c, func() {
-			note := "会发给" + vendor + "：你粘贴的文字"
+			note := "会发给" + vendor + "：你粘贴的文字（截图在本机识别，只发文字）"
+			if len(l.pictures) > 0 {
+				note = "这台电脑认不了字，发给" + vendor + "的是截图本身"
+			}
 			switch {
 			case l.err != "":
 				note = l.err
@@ -318,8 +335,8 @@ func (a *app) aiListView(c *ui.Context) {
 			}
 			ui.Text(c, note).FontSize(12).TextColor(color).Grow(1).Shrink(1).MinWidth(0).MaxLines(2).LineHeight(1.35)
 			if !started {
-				if settingButton(c.Key("cancel"), ink, "取消", nil, false, false).Clicked() {
-					l.open = false
+				if settingButton(c.Key("shots"), ink, "选择截图…", nil, false, false).Clicked() {
+					a.pickShots()
 				}
 				if primaryButton(c.Key("go"), "开始整理", nil, p, strings.TrimSpace(l.text) == "").Clicked() {
 					a.findPasted()

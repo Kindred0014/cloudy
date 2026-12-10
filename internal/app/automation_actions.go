@@ -28,6 +28,7 @@ var automationActions = []automationActionInfo{
 	{"open_mini", "Switch to the mini player: puts a window on the desktop"},
 	{"close_mini", "Leave the mini player for the main window"},
 	{"set_desktop_lyrics", "Turn the desktop lyrics on or off (enabled); on puts a window on the desktop"},
+	{"drop_files", "Drop files (paths, absolute) on the main window, as from Explorer: songs play (makes sound, replaces the queue); screenshots alone are read and sent to the AI chosen in Settings (on the user's Cloudy, their vendor and key)"},
 	{"play_files", "Play local audio files (paths, absolute): makes sound, and on the user's Cloudy replaces its queue"},
 	{"play_queue_item", "Play the queue entry at index (of app_state.queue): makes sound"},
 	{"pause", "Pause"},

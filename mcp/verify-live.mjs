@@ -145,6 +145,8 @@ try {
   await input("activate", { element: vendor(await until(() => readNodes("服务商"), vendor, "no AI vendor choice")).id });
   await until(() => readNodes("测试服务商"), r => r.nodes.some(n => n.label === "测试服务商（仅隔离实例）"), "the isolated profile's AI vendor isn't offered");
   await input("key", { key: "Escape" });
+  // Files dropped as from Explorer: a path not absolute is refused.
+  await assert.rejects(app("drop_files", { paths: ["歌单.png"] }), /absolute/, "drop_files took a relative path");
   console.log("AI settings verified");
 
   await app("navigate", { page: "downloads" });

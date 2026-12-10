@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -421,6 +422,11 @@ func (a *app) automationAction(req automationRequest) error {
 			return errors.New("seek requires a ready track and a position_ms inside it")
 		}
 		a.pl.Seek(time.Duration(*req.PositionMS) * time.Millisecond)
+	case "drop_files":
+		if len(req.Paths) == 0 || slices.ContainsFunc(req.Paths, func(p string) bool { return !filepath.IsAbs(p) }) {
+			return errors.New("provide absolute paths")
+		}
+		a.dropped(slices.Clone(req.Paths))
 	case "set_volume":
 		if req.Volume == nil || math.IsNaN(*req.Volume) || *req.Volume < 0 || *req.Volume > 1 {
 			return errors.New("volume must be from 0 through 1")

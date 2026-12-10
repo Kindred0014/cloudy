@@ -18,19 +18,34 @@ const mostDropped = 2000
 
 // listenForDrops plays supported audio files and folders dropped on the window.
 func (a *app) listenForDrops() {
-	a.win.OnFileDrop(func(e *mygo.FileDropEvent) {
-		paths := slices.Clone(e.Paths)
-		art := a.dl.artDir
-		if art == "" {
-			if cache, err := mygo.App.Path(mygo.PathCache); err == nil {
-				art = filepath.Join(cache, "download-covers")
+	a.win.OnFileDrop(func(e *mygo.FileDropEvent) { a.dropped(slices.Clone(e.Paths)) })
+}
+
+// dropped plays the songs among paths, dropped on the window, or makes
+// screenshots of a playlist one.
+func (a *app) dropped(paths []string) {
+	// Screenshots of a playlist, alone, are made one (#417).
+	if len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return !isImagePath(p) }) {
+		a.post(func() {
+			if a.aiReady() {
+				a.importShots(paths)
+			} else {
+				a.toast = "在设置 → AI 里接上 AI，拖入歌单截图就能导入成歌单"
+				a.redraw()
 			}
+		})
+		return
+	}
+	art := a.dl.artDir
+	if art == "" {
+		if cache, err := mygo.App.Path(mygo.PathCache); err == nil {
+			art = filepath.Join(cache, "download-covers")
 		}
-		go func() {
-			tracks, other := droppedTracks(paths, art)
-			a.post(func() { a.playDropped(tracks, other) })
-		}()
-	})
+	}
+	go func() {
+		tracks, other := droppedTracks(paths, art)
+		a.post(func() { a.playDropped(tracks, other) })
+	}()
 }
 
 // droppedTracks reads the songs at paths, files or folders, in the order
