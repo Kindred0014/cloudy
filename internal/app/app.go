@@ -150,6 +150,7 @@ type app struct {
 	tracksLeaving  bool                   // songs are leaving the list of songs
 	seen           map[string]*keyedSeen  // what keyed lists showed last (list_leave.go)
 	chorus         chorusState            // where songs' choruses are (chorus.go)
+	cadenza        cadenzaState           // 心象's layouts and choruses (ui_stage_cadenza.go)
 	toast          string                 // a message to show once
 	toastAs        string                 // what the toast says the state of, to take the place of the last
 	picked         pickedUp               // the song a login picked up, waiting to play

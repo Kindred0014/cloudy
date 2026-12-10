@@ -17,12 +17,14 @@ import (
 // its classic (ui_stage.go); 云阶, which stacks a line in staggered rows,
 // each springing in as it is sung; and 倾诉, which breaks a line into a
 // few large lines, one of them leaning, its characters swelling as they
-// are sung.
+// are sung; and 心象, which scatters a line into a cloud about one word
+// (ui_stage_cadenza.go). 尺素 is Cloudy's own (stage_chisu.go).
 var stageStyles = []struct{ id, label string }{
 	{"", "流光"},
 	{"partita", "云阶"},
 	{"tilt", "倾诉"},
 	{"chisu", "尺素"},
+	{"cadenza", "心象"},
 }
 
 // stageStyleButton names the stage's style, and opens the menu of the
