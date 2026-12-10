@@ -155,6 +155,7 @@ func (a *app) searchField(c *ui.Context) {
 					shown.items = s.items
 				}
 				shown.paste = a.pastedList(q)
+				shown.ask = shown.paste == "" && a.aiReady()
 			}
 			a.suggestShown = shown
 			a.growInside(c, panel, "suggest", grown, true, from, 8, 20, 360, 0, a.suggestList(c, shown, func(key, label string) ui.Element {
@@ -199,6 +200,12 @@ func (a *app) choose(key, q string) {
 		a.search(q)
 		return
 	}
+	if key == "ai-ask" {
+		a.dismissSuggestions()
+		a.openAIList(aiListAsk, q)
+		a.askAI()
+		return
+	}
 	if key == "ai-paste" {
 		a.dismissSuggestions()
 		a.openAIList(aiListPaste, a.pastedList(q))
@@ -226,6 +233,7 @@ func (a *app) choose(key, q string) {
 type suggestShown struct {
 	q       string
 	paste   string // a list of songs pasted, for the AI to read
+	ask     bool   // the AI can be asked for songs
 	history []string
 	items   []suggestion
 }
@@ -265,6 +273,12 @@ func (a *app) suggestList(c *ui.Context, shown suggestShown, option func(key, la
 				row("ai-paste", "用 AI 把这些整理成歌单").Children(func() {
 					ui.Icon(c, iconAI).Size(13, 13).TextColor(p.accent)
 					ui.Text(c, "用 AI 把这些整理成歌单").FontSize(13).FontWeight(500).TextColor(p.accent).SingleLine()
+				})
+			}
+			if shown.ask {
+				row("ai-ask", "问 AI："+q).Children(func() {
+					ui.Icon(c, iconAI).Size(13, 13).TextColor(p.accent)
+					ui.Text(c, "问 AI："+q).FontSize(13).FontWeight(500).TextColor(p.accent).SingleLine().Shrink(1).MinWidth(0)
 				})
 			}
 			for _, sg := range shown.items {

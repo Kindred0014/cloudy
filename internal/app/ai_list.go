@@ -315,6 +315,12 @@ func (a *app) aiListView(c *ui.Context) {
 		})
 		dialogFooter(c, func() {
 			note := "会发给" + vendor + "：你粘贴的文字（截图在本机识别，只发文字）"
+			if l.kind == aiListAsk {
+				note = "会发给" + vendor + "：你这句话"
+				if a.settings.AITopArtists && a.profile != nil {
+					note += "和你常听的 20 位歌手名"
+				}
+			}
 			if len(l.pictures) > 0 {
 				note = "这台电脑认不了字，发给" + vendor + "的是截图本身"
 			}
@@ -335,6 +341,12 @@ func (a *app) aiListView(c *ui.Context) {
 			}
 			ui.Text(c, note).FontSize(12).TextColor(color).Grow(1).Shrink(1).MinWidth(0).MaxLines(2).LineHeight(1.35)
 			if !started {
+				if l.kind == aiListAsk {
+					if primaryButton(c.Key("go"), "开始", nil, p, strings.TrimSpace(l.text) == "").Clicked() {
+						a.askAI()
+					}
+					return
+				}
 				if settingButton(c.Key("shots"), ink, "选择截图…", nil, false, false).Clicked() {
 					a.pickShots()
 				}
@@ -352,6 +364,10 @@ func (a *app) aiListView(c *ui.Context) {
 			tracks := l.tracks()
 			if settingButton(c.Key("play"), ink, "播放", iconPlay, len(tracks) == 0, false).Clicked() {
 				a.playList(tracks, false)
+			}
+			// AI 漫游: on from these, more asked for as they end (#418).
+			if l.kind == aiListAsk && settingButton(c.Key("roam"), ink, "一直放下去", nil, len(tracks) == 0 || l.busy, false).Tooltip("快放完时再问 AI 要一批，放满一小时自动停下").Clicked() {
+				a.roamAI()
 			}
 			if b := primaryButton(c.Key("keep"), "加入歌单…", nil, p, len(tracks) == 0); b.Clicked() {
 				a.addAllMenu(b, false, tracks)
@@ -395,7 +411,7 @@ func (a *app) aiListRows(c *ui.Context, ink paneInk) {
 	p := a.pal
 	ui.Scroll(c.Key("rows")).MaxHeight(380).Gap(2).Children(func() {
 		if len(l.items) == 0 && l.busy {
-			ui.Text(c, "AI 正在读你粘贴的文字…").FontSize(13).TextColor(ink.muted).Padding(12, 4)
+			ui.Text(c, map[bool]string{false: "AI 正在读你粘贴的文字…", true: "AI 正在挑歌…"}[l.kind == aiListAsk]).FontSize(13).TextColor(ink.muted).Padding(12, 4)
 		}
 		for i := range l.items {
 			it := &l.items[i]

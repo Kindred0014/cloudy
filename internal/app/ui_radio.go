@@ -35,6 +35,12 @@ func radioLabel(name string) string {
 	if name == heartRadio {
 		return "心动模式"
 	}
+	if text, ok := strings.CutPrefix(name, aiRoamPrefix); ok {
+		if r := []rune(text); len(r) > 14 {
+			text = string(r[:14]) + "…"
+		}
+		return "AI 漫游 · " + text
+	}
 	if isRoam(name) {
 		return "风格漫游 · " + strings.ReplaceAll(strings.TrimPrefix(name, stylePrefix), "|", " · ")
 	}
@@ -83,6 +89,9 @@ func (a *app) radioFeed(name string) func(got func([]netease.Track)) {
 			}
 			roam := a.roam
 			fetch = func() ([]netease.Track, error) { return roam.next(label) }
+		case strings.HasPrefix(name, aiRoamPrefix):
+			a.aiRoamFetch(name, got)
+			return
 		case name == heartRadio:
 			// More like the last song queued, from the song it began with.
 			q, pid := a.pl.Queue(), a.likedPlaylist()

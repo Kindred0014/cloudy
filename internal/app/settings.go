@@ -368,7 +368,10 @@ type settings struct {
 	// listener's own key (#416); empty, they don't show. AIModel is the
 	// model chosen, empty for the vendor's first.
 	AIVendor string `json:"aiVendor,omitempty"`
-	AIModel  string `json:"aiModel,omitempty"`
+	// AITopArtists lets the AI see the 20 artists played most, choosing
+	// songs asked for (#418).
+	AITopArtists bool   `json:"ai_top_artists,omitempty"`
+	AIModel      string `json:"aiModel,omitempty"`
 	// SearchHistory keeps submitted keywords, most recent first.
 	SearchHistory []string `json:"searchHistory,omitempty"`
 	// RecognizeMic has songs recognized (听歌识曲) from the microphone rather

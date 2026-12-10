@@ -74,6 +74,7 @@ type aiState struct {
 	dialog aiDialog
 	list   aiList // the AI's song list, its panel
 	pasted struct{ q, text string }
+	roam   aiRoam // AI 漫游 under way
 
 	job     aiLyricsJob         // the AI's translation of a song's lyrics
 	kept    map[string]aiLyrics // the translations kept, by aiLyricsKey
@@ -325,6 +326,9 @@ func (a *app) settingsAIPage(k *settingsKit) {
 			if k.button("ai-test", "测试", nil, key == "" || a.ai.testing, false).Clicked() {
 				a.testAI()
 			}
+		})
+		k.row("参考我常听的歌手", "问 AI 要歌时，把你最近 90 天播放最多的 20 位歌手名一起发过去，挑的歌会更合你口味", func() {
+			k.toggle("ai-top", "参考我常听的歌手", &a.settings.AITopArtists, false, a.changed)
 		})
 	})
 }
