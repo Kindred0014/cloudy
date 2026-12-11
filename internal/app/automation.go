@@ -219,7 +219,7 @@ var automationPages = [...]string{
 	pageHome: "home", pageDaily: "daily", pageCharts: "charts", pagePlaylist: "playlist",
 	pageSearch: "search", pageFM: "fm", pageArtist: "artist", pageAlbum: "album", pageUser: "user",
 	pagePodcast: "podcast", pagePodcasts: "podcasts", pageDownloads: "downloads", pageRecent: "recent",
-	pageCloud: "cloud", pageStyle: "style", pageLocal: "local", pageWeek: "week", pageHistoryDaily: "history_daily",
+	pageCloud: "cloud", pageStyle: "style", pageLocal: "local", pageWeek: "week", pageHistoryDaily: "history_daily", pageListenRank: "listen_rank",
 }
 
 // automate answers a request of the MCP server. It runs off the main

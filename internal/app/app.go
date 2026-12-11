@@ -35,6 +35,8 @@ const (
 	pageWeek  // 本周听歌排行, the songs played most in the last seven days
 	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
 	pageHistoryDaily
+	// pageListenRank shows NetEase's 听歌排行 (所有时间 / 最近一周).
+	pageListenRank
 )
 
 type route struct {
@@ -266,6 +268,7 @@ type app struct {
 	sideDragging  bool            // the sidebar's edge is being dragged
 	shownTracks   []netease.Track // the songs the page lists now, for choosing among them
 	recent        recentState     // the songs played on this computer
+	listenRank    listenRankState // NetEase's 听歌排行, kept in memory only
 	cloud         cloudState      // the listener's music cloud drive
 	up            uploadState     // the songs going up to the cloud drive
 	outputList    outputList      // the audio outputs, as last listed

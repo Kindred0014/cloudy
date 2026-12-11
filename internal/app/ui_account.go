@@ -96,6 +96,7 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.style = styleState{}
 	a.radar = radarState{open: a.radar.open}
 	a.myAlbums, a.myAlbumsErr, a.myAlbumsBusy = nil, "", false
+	a.listenRank = listenRankState{}
 	a.cloud = cloudState{}
 	a.likedPrograms, a.askedPrograms = nil, nil
 	// What the listener may play, and follows, changed: load the pages

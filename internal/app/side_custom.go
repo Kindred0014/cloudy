@@ -30,6 +30,7 @@ var sideItems = []sideItem{
 	{id: "home", label: "为你推荐", icon: iconHome, fixed: true},
 	{id: "fm", label: "私人 FM", icon: iconRadio},
 	{id: "charts", label: "排行榜", icon: iconCharts},
+	{id: "listen-rank", label: "听歌排行", icon: iconHeadset},
 	{id: "podcasts", label: "播客", icon: iconPodcast},
 	{id: "downloads", label: "下载歌曲", icon: iconDownload},
 	{id: "local", label: "本地音乐", icon: iconLibrary},
@@ -163,6 +164,8 @@ func (a *app) sideList(c *ui.Context) {
 			a.navItem(c, it.icon, it.label, route{page: pageFM})
 		case "charts":
 			a.navItem(c, it.icon, it.label, route{page: pageCharts})
+		case "listen-rank":
+			a.navItem(c, it.icon, it.label, route{page: pageListenRank})
 		case "podcasts":
 			a.navItem(c, it.icon, it.label, route{page: pagePodcasts})
 		case "downloads":

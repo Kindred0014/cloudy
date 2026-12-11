@@ -13,22 +13,25 @@ type Ranked struct {
 	Score int
 }
 
-// AllRanking returns the songs the listener uid played most of all time,
-// a hundred at most, the most played first: NetEase's 听歌排行 of 所有时间.
-func AllRanking(uid int64) ([]Ranked, error) {
-	type row struct {
-		PlayCount int   `json:"playCount"`
-		Score     int   `json:"score"`
-		Song      Track `json:"song"`
-	}
+type rankRow struct {
+	PlayCount int   `json:"playCount"`
+	Score     int   `json:"score"`
+	Song      Track `json:"song"`
+}
+
+func playRanking(uid int64, kind string) ([]Ranked, error) {
 	var res struct {
-		AllData []row `json:"allData"`
+		AllData  []rankRow `json:"allData"`
+		WeekData []rankRow `json:"weekData"`
 	}
-	form := url.Values{"uid": {fmt.Sprint(uid)}, "type": {"0"}}
+	form := url.Values{"uid": {fmt.Sprint(uid)}, "type": {kind}}
 	if err := post("/api/v1/play/record", form, &res); err != nil {
 		return nil, err
 	}
 	rows := res.AllData
+	if kind == "1" {
+		rows = res.WeekData
+	}
 	out := make([]Ranked, len(rows))
 	songs := make([]Track, len(out))
 	for i, w := range rows {
@@ -41,6 +44,18 @@ func AllRanking(uid int64) ([]Ranked, error) {
 		out[i].Track = songs[i]
 	}
 	return out, nil
+}
+
+// AllRanking returns the songs the listener uid played most of all time,
+// a hundred at most, the most played first: NetEase's 听歌排行 of 所有时间.
+func AllRanking(uid int64) ([]Ranked, error) {
+	return playRanking(uid, "0")
+}
+
+// WeekRanking returns the songs the listener uid played most in the last
+// seven days, a hundred at most, the most played first: NetEase's 听歌排行 of 最近一周.
+func WeekRanking(uid int64) ([]Ranked, error) {
+	return playRanking(uid, "1")
 }
 
 // ListenTotal is what NetEase says of the listener's listening on their

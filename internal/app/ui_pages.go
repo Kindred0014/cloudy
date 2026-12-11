@@ -582,6 +582,9 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			})
 		}
 		ui.Text(c, length).FontSize(12.5).FontFeatures("tnum").TextColor(faint).Width(44).TextAlign(ui.End)
+		if n := a.trackPlays(tr.ID); n > 0 {
+			ui.Textf(c, "%d 次", n).FontSize(12.5).FontFeatures("tnum").TextColor(p.muted).Width(60).TextAlign(ui.End).SingleLine()
+		}
 		if ordering {
 			songGrip(c, p, hovered || d.moving() && tr.ID == d.id)
 		}

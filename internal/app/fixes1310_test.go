@@ -216,7 +216,7 @@ func TestSidebarAsChosen(t *testing.T) {
 	shown[0], shown[1] = shown[1], shown[0] // 私人 FM over 为你推荐
 	b.sideReorder(shown)
 	got := b.settings.sideOrder()
-	if got[0] != "fm" || got[1] != "home" || got[3] != "podcasts" {
+	if got[0] != "fm" || got[1] != "home" || got[4] != "podcasts" {
 		t.Errorf("reordered %v", got)
 	}
 
